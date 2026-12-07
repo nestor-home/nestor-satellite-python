@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -16,9 +17,13 @@ from nestor_satellite import (
     TEXT_DISPLAY,
     TEXT_INPUT,
     CapabilityNotAllowed,
+    Device,
+    Manifest,
     PairingFailed,
     PairingMethod,
     Satellite,
+    SilenceSource,
+    TokenStore,
     Waking,
     cli,
     pypi,
@@ -280,3 +285,35 @@ def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -
     for state in Waking:
         shown.waking(state)
     assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute."]
+
+
+def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(tmp_path: Path) -> None:
+    def satellite(argv: list[str], wake_word: str | None) -> Satellite:
+        parser = argparse.ArgumentParser(prog="my-robot")
+        cli.add_audio_arguments(parser, wake_word=wake_word)
+        options = cli.audio_options(parser.parse_args(argv))
+        robot = Manifest(Device("robot", "robot", "salon"))
+        return Satellite("http://n:8471", robot, tokens=TokenStore(tmp_path / "t"), environ={}, **options)
+
+    robot = satellite(["--input-device", "2", "--wake-threshold", "0.9"], wake_word="hey_jarvis")
+    assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
+    assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
+    with pytest.raises(ValueError, match="goes with --wake-word"):
+        satellite(["--wake-threshold", "0.9"], wake_word=None)
+
+
+async def test_a_driver_that_wraps_the_satellite_is_served_with_its_own_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli.sys, "stdin", Lines(""))
+    satellite = Satellite("http://n:8471", Manifest(Device("robot", "robot", "salon")),
+                          tokens=TokenStore(tmp_path / "t"), environ={}, source=SilenceSource())  # fmt: skip
+    woken: list[bool] = []
+    monkeypatch.setattr(Satellite, "wake", lambda self: woken.append(True) or True)
+
+    async def run() -> None:  # the driver's own: its robot, then the satellite
+        while not woken:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(cli.serve(satellite, talking=True, run=run()), 5)
+    assert woken == [True]

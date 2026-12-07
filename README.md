@@ -75,9 +75,18 @@ button.on_press = lambda: loop.call_soon_threadsafe(satellite.wake)  # from its 
 ```
 
 The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word
-model: an empty line wakes it, another cuts it off (`nestor_satellite.cli.follow_stdin` does the same for a driver
-run from a terminal). The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
+model: an empty line wakes it, another cuts it off. The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
 come with the extra. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
+
+A driver with a command of its own takes the same audio arguments from `nestor_satellite.cli`:
+
+```python
+from nestor_satellite import cli
+
+cli.add_audio_arguments(parser, wake_word="hey_jarvis")  # --wake-word, --wake-threshold, --enter-to-talk, devices
+satellite = Satellite(..., **cli.audio_options(args))  # source, sink, wake_word, vad
+await cli.serve(satellite, talking=args.enter_to_talk, run=my_driver.run())  # stdin followed while it runs
+```
 
 A camera (`pip install 'nestor-satellite[video]'`) is filmed only in a session a person opens in
 Nestor, and a microphone with a speaker also takes calls. The SDK keeps the rules itself: it connects

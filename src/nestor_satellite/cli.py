@@ -28,7 +28,7 @@ import re
 import socket
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from typing import Any
 
 from nestor_satellite.body import Body
@@ -67,17 +67,7 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument(
         "--voice", action=argparse.BooleanOptionalAction, default=True, help="use the microphone and speaker"
     )
-    run.add_argument(
-        "--wake-word",
-        help="wake on this word, heard on the device: hey_jarvis, okay_nabu, hey_mycroft, alexa, or a microWakeWord "
-        "JSON file (needs the wake extra)",
-    )
-    run.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
-    run.add_argument(
-        "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
-    )
-    run.add_argument("--input-device", help="PortAudio input device (name or index)")
-    run.add_argument("--output-device", help="PortAudio output device (name or index)")
+    add_audio_arguments(run)
     run.add_argument(
         "--camera",
         help="film with this camera when a person opens a session, and read QR codes of pairing URIs from it "
@@ -90,23 +80,52 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
-def build(args: argparse.Namespace) -> Satellite:
-    options: dict[str, Any] = {}
-    if not args.voice and (args.wake_word or args.enter_to_talk):
-        raise ValueError("waking opens the microphone: --wake-word and --enter-to-talk need the voice")
+def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
+    """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
+    default `wake_word`), `--wake-threshold`, `--enter-to-talk`, `--input-device`, `--output-device`. `audio_options`
+    reads them."""
+    default = f"{wake_word} by default" if wake_word else "none by default"
+    parser.add_argument(
+        "--wake-word",
+        default=wake_word,
+        help="wake on this word, heard on the device: hey_jarvis, okay_nabu, hey_mycroft, alexa, or a microWakeWord "
+        f"JSON file ({default}; needs the wake extra)",
+    )
+    parser.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
+    parser.add_argument(
+        "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
+    )
+    parser.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
+    parser.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
+
+
+def audio_options(args: argparse.Namespace) -> dict[str, Any]:
+    """The keyword arguments of `Satellite` for the arguments of `add_audio_arguments`: `source` and `sink` (the
+    `sounddevice` extra), and with a wake word `wake_word` and `vad` (the `wake` extra). Raises `ValueError` for
+    arguments that do not go together or an unknown word, `RuntimeError` for a missing extra."""
     if args.wake_threshold is not None and not args.wake_word:
         raise ValueError("--wake-threshold goes with --wake-word")
-    if args.voice:
-        from nestor_satellite.devices import Microphone, Speaker
+    from nestor_satellite.devices import Microphone, Speaker
 
-        options |= {"source": Microphone(device=_device(args.input_device)),
-                    "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
+    options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
+                               "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
     if args.wake_word:
         try:
             from nestor_satellite.detectors import MicroWakeWord, SileroVad
         except ImportError as error:
             raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
         options |= {"wake_word": MicroWakeWord(args.wake_word, threshold=args.wake_threshold), "vad": SileroVad()}
+    return options
+
+
+def build(args: argparse.Namespace) -> Satellite:
+    options: dict[str, Any] = {}
+    if not args.voice and (args.wake_word or args.wake_threshold is not None or args.enter_to_talk):
+        raise ValueError(
+            "waking opens the microphone: --wake-word, --wake-threshold and --enter-to-talk need the voice"
+        )
+    if args.voice:
+        options |= audio_options(args)
     if args.text:
         options |= {"text_input": True, "text_display": _print}
     if args.managed:
@@ -146,13 +165,17 @@ def _print(text: str, final: bool) -> None:
     print(text, flush=True)
 
 
-async def serve(satellite: Satellite, *, typing: bool, talking: bool = False) -> None:
-    """Run the satellite, following stdin (`follow_stdin`) when `typing` or `talking`."""
+async def serve(
+    satellite: Satellite, *, typing: bool = False, talking: bool = False, run: Awaitable[None] | None = None
+) -> None:
+    """Run the satellite, following stdin (`follow_stdin`) when `typing` or `talking`, until it ends. `run`: what runs
+    it when a driver wraps it (`satellite.run()` by default)."""
+    running = satellite.run() if run is None else run
     if not typing and not talking:
-        return await satellite.run()
+        return await running
     reading = asyncio.create_task(follow_stdin(satellite, typing=typing, talking=talking))
     try:
-        await satellite.run()
+        await running
     finally:
         reading.cancel()
 

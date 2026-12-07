@@ -40,7 +40,7 @@ src/nestor_satellite/
 │                 VoiceActivity ports, Waking (what the body shows)
 ├── detectors.py  MicroWakeWord (microWakeWord, pymicro-wakeword) and SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
-└── cli.py        nestor-satellite run
+└── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
 tests/            behaviour tests, including the server's black-box conformance suite
 ```
