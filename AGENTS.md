@@ -38,6 +38,8 @@ src/nestor_satellite/
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
 ├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and
 │                 VoiceActivity ports, Waking (what the body shows)
+├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
+│                 and the detectors (the microphone resampled once for both)
 ├── detectors.py  MicroWakeWord (microWakeWord, pymicro-wakeword) and SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin

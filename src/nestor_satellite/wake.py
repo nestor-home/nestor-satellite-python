@@ -39,6 +39,7 @@ from nestor_satellite.protocol import AUDIO_CAPTURE, SPEECH_ACTIVITY, WakeBy
 
 logger = logging.getLogger(__name__)
 
+DETECTION_RATE = 16_000  # what the detectors hear: the microphone is resampled to it once, for both
 LISTEN_AFTER_S = 3.0  # W5: how recently the core's voice must have been played for `intent.listen` to open
 BACKLOG_S = 5.0  # awake, what waits for the audio connection at most (the oldest is dropped)
 SPEECH_ON_S = 0.2  # W6: speech this long before saying people speak
@@ -67,7 +68,8 @@ class WakeWord(ABC):
 
     @abstractmethod
     def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
-        """The next 20 ms of the microphone (16-bit mono PCM); the word if it just ended. Returns at once."""
+        """The next 20 ms of the microphone (16-bit mono PCM, at `DETECTION_RATE` in a satellite); the word if it just
+        ended. Returns at once."""
 
     def reset(self) -> None:
         """Forget what was heard: the device fell asleep, could not wake, opened its microphone again or got it back
@@ -80,7 +82,7 @@ class VoiceActivity(ABC):
 
     @abstractmethod
     def speech(self, pcm: bytes, sample_rate: int) -> bool:
-        """Whether someone speaks in these 20 ms (16-bit mono PCM). Returns at once."""
+        """Whether someone speaks in these 20 ms (16-bit mono PCM, as `WakeWord.hear`). Returns at once."""
 
     def reset(self) -> None:
         """Forget what was heard (as `WakeWord.reset`)."""
@@ -90,6 +92,7 @@ class VoiceActivity(ABC):
 type Send = Callable[[str, dict[str, Any]], bool]  # a message needing a capability; False when it cannot go
 type Changed = Callable[[Waking], None]  # returns at once
 type Unreachable = Callable[[], None]  # woken without a core to send to; returns at once
+type Resample = Callable[[bytes, int], bytes]  # the next chunk at a rate, brought to `DETECTION_RATE`
 
 
 @dataclass(slots=True)
@@ -120,12 +123,14 @@ class WakeGate(AudioSource):
         changed: Changed,
         messages: Messages,
         unreachable: Unreachable,
+        resample: Resample | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sample_rate = microphone.sample_rate
         self._microphone, self._word, self._vad = microphone, word, vad
         self._send, self._changed, self._messages, self._clock = send, changed, messages, clock
         self._unreachable = unreachable
+        self._resample = resample  # without it, the detectors hear the microphone's own rate
         self._state = Waking.ASLEEP
         lookback = math.ceil(word.delay_s / FRAME_S) if word is not None else 0
         self._ring: deque[_Heard] = deque(maxlen=lookback)  # what was heard since a word may have ended (W1)
@@ -242,7 +247,9 @@ class WakeGate(AudioSource):
             tap.offer(pcm)
         if self._taps:
             return  # in a call, the call has the microphone: nothing is listened to for waking
-        speech = self._vad.speech(pcm, self.sample_rate) if self._vad is not None else None
+        rate = self.sample_rate if self._resample is None else DETECTION_RATE
+        detected = pcm if self._resample is None else self._resample(pcm, self.sample_rate)  # once, for both detectors
+        speech = self._vad.speech(detected, rate) if self._vad is not None else None
         heard = _Heard(pcm, speech)
         if self._state is Waking.AWAKE:
             _keep(self._pending, heard)
@@ -251,7 +258,7 @@ class WakeGate(AudioSource):
         _keep(self._ring, heard)
         if speech is not None:
             self._activity(speech)
-        if self._word is not None and (found := self._word.hear(pcm, self.sample_rate)) is not None:
+        if self._word is not None and (found := self._word.hear(detected, rate)) is not None:
             self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:

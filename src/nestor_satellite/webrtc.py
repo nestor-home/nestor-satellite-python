@@ -17,9 +17,10 @@ from collections.abc import Callable
 import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
-from av import AudioFrame, AudioResampler
+from av import AudioFrame
 
 from nestor_satellite.audio import AudioSink, AudioSource, SilenceSource
+from nestor_satellite.resampling import Resampler, frame
 
 
 class TokenRefused(Exception):
@@ -50,24 +51,22 @@ class SourceTrack(MediaStreamTrack):
         elif (wait := self._started + self._samples / rate - time.monotonic()) > 0:
             await asyncio.sleep(wait)
         pcm = await self._source.read()
-        frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
-        frame.planes[0].update(pcm)
-        frame.sample_rate, frame.pts, frame.time_base = rate, self._samples, fractions.Fraction(1, rate)
+        out = frame(pcm, rate)
+        out.pts, out.time_base = self._samples, fractions.Fraction(1, rate)
         self._samples += len(pcm) // 2
-        return frame
+        return out
 
 
 async def play(track: MediaStreamTrack, sink: AudioSink, *, on_played: Callable[[bytes], None] | None = None) -> None:
     """Feed an incoming WebRTC track to `sink`, resampled to its rate, until the track ends; `on_played` sees each
     chunk as it is played."""
-    resampler = AudioResampler(format="s16", layout="mono", rate=sink.sample_rate)
+    resampler = Resampler(sink.sample_rate)
     while True:
         try:
-            frame = await track.recv()
+            received = await track.recv()
         except MediaStreamError:
             return
-        for mono in resampler.resample(frame):  # ty: ignore[invalid-argument-type]
-            pcm = bytes(mono.planes[0])[: mono.samples * 2]
+        if pcm := resampler.frame(received):  # ty: ignore[invalid-argument-type]
             if on_played is not None:
                 on_played(pcm)
             await sink.write(pcm)

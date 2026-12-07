@@ -70,9 +70,10 @@ from nestor_satellite.protocol import (
     ProtocolError,
 )
 from nestor_satellite.update import Updater, Updates
-from nestor_satellite.wake import VoiceActivity, WakeGate, WakeWord, Waking
+from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeGate, WakeWord, Waking
 
 if TYPE_CHECKING:
+    from nestor_satellite.resampling import Resampler
     from nestor_satellite.speech import RecordedVoice
     from nestor_satellite.video import CameraFeed
     from nestor_satellite.webrtc import WebRtcAudio, WebRtcMedia
@@ -202,7 +203,8 @@ class Satellite:
         self._sink = sink
         self._gate = (
             WakeGate(source, word=wake_word, vad=vad, send=self._offer, changed=self.body.waking,
-                     messages=self.messages, unreachable=self._unreachable)
+                     messages=self.messages, unreachable=self._unreachable,
+                     resample=_resampler() if wake_word is not None or vad is not None else None)
             if source is not None
             else None
         )  # fmt: skip
@@ -560,6 +562,12 @@ def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
     from nestor_satellite.webrtc import WebRtcMedia  # importable: the camera or the audio needed it already
 
     return WebRtcMedia(ice_servers)
+
+
+def _resampler() -> "Resampler":
+    from nestor_satellite.resampling import Resampler  # PyAV is there: a microphone needs the voice extra
+
+    return Resampler(DETECTION_RATE)
 
 
 def _recorded_voice(sink: AudioSink, messages: Messages) -> "RecordedVoice":

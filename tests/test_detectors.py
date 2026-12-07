@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pymicro_wakeword
 import pytest
-from av import AudioFrame, AudioResampler
 
 from nestor_satellite import AudioSource
 from nestor_satellite.detectors import MicroWakeWord, SileroVad
 from nestor_satellite.i18n import Messages
-from nestor_satellite.wake import WakeGate
+from nestor_satellite.resampling import Resampler
+from nestor_satellite.wake import DETECTION_RATE, WakeGate
 
 AUDIO = Path(__file__).parent / "audio"
 FRAME = 960 * 2  # 20 ms at 48 kHz
@@ -23,12 +23,9 @@ FRAME = 960 * 2  # 20 ms at 48 kHz
 def recorded(name: str, rate: int = 48_000) -> list[bytes]:
     """A clip at `rate` between half a second of silence before and a second after, in 20 ms frames."""
     with wave.open(str(AUDIO / name)) as clip:
-        pcm = clip.readframes(clip.getnframes())
-    frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
-    frame.planes[0].update(pcm)
-    frame.sample_rate = 16_000
-    resampler = AudioResampler(format="s16", layout="mono", rate=rate)
-    out = b"".join(bytes(f.planes[0])[: f.samples * 2] for f in [*resampler.resample(frame), *resampler.resample(None)])
+        pcm, recorded_at = clip.readframes(clip.getnframes()), clip.getframerate()
+    resampler = Resampler(rate)
+    out = resampler(pcm, recorded_at) + resampler.flush()
     size = rate // 50 * 2
     audio = bytes(rate) + out + bytes(rate * 2)
     return [audio[i : i + size] for i in range(0, len(audio) - size + 1, size)]
@@ -109,7 +106,7 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     gate = WakeGate(clip, word=MicroWakeWord(), vad=SileroVad(),
                     send=lambda _capability, message: sent.append(message["type"]) or True,
                     changed=lambda _state: woke.append(clip.said), messages=Messages("en"),
-                    unreachable=lambda: None)  # fmt: skip
+                    unreachable=lambda: None, resample=Resampler(DETECTION_RATE))  # fmt: skip
     hearing = asyncio.create_task(gate.run())
     await gate.read()  # an audio connection reads the gate
     async with asyncio.timeout(30):  # a guard, not a measure: the first inferences are slow on a busy machine

@@ -5,20 +5,19 @@
   https://github.com/esphome/micro-wake-word-models, Apache-2.0; another one is the path to its JSON file.
 - `SileroVad`: Silero VAD (https://github.com/snakers4/silero-vad, MIT), run by pysilero-vad (MIT).
 
-Both read 16 kHz audio: the microphone's frames are brought down to it here, whatever its rate.
+Both read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here.
 """
 
 from pathlib import Path
 
-from av import AudioFrame, AudioResampler
 from pymicro_wakeword import MicroWakeWord as Engine
 from pymicro_wakeword import MicroWakeWordFeatures, Model
 from pysilero_vad import SileroVoiceActivityDetector
 
-from nestor_satellite.wake import Detection, VoiceActivity, WakeWord
+from nestor_satellite.resampling import Resampler
+from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeWord
 from nestor_satellite.wire import WORD_MAX
 
-RATE = 16_000
 BUILT_IN = tuple(model.value for model in Model)
 
 
@@ -42,7 +41,7 @@ class MicroWakeWord(WakeWord):
             raise ValueError(f"the model's wake word holds 1 to {WORD_MAX} characters")
         self.threshold = self._engine.probability_cutoff if threshold is None else threshold
         self._features = MicroWakeWordFeatures()
-        self._down = Downsampler()
+        self._down = Resampler(DETECTION_RATE)
 
     def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
         for features in self._features.process_streaming(self._down(pcm, sample_rate)):
@@ -54,7 +53,7 @@ class MicroWakeWord(WakeWord):
     def reset(self) -> None:
         self._engine.reset()
         self._features.reset()
-        self._down = Downsampler()
+        self._down = Resampler(DETECTION_RATE)
 
 
 class SileroVad(VoiceActivity):
@@ -62,7 +61,7 @@ class SileroVad(VoiceActivity):
         """`threshold`: the probability of speech from which a frame is speech, from 0 to 1."""
         self.threshold = threshold
         self._model = SileroVoiceActivityDetector()
-        self._down = Downsampler()
+        self._down = Resampler(DETECTION_RATE)
         self._waiting = bytearray()  # Silero reads 32 ms at a time: what is left of the frames until then
         self._speech = False
 
@@ -76,26 +75,6 @@ class SileroVad(VoiceActivity):
 
     def reset(self) -> None:
         self._model.reset()
-        self._down = Downsampler()
+        self._down = Resampler(DETECTION_RATE)
         self._waiting.clear()
         self._speech = False
-
-
-class Downsampler:
-    """16-bit mono PCM at any rate brought to 16 kHz, chunk after chunk, by libswresample (PyAV): filtered across the
-    chunks' edges."""
-
-    def __init__(self) -> None:
-        self._resampler: AudioResampler | None = None
-        self._rate = 0
-
-    def __call__(self, pcm: bytes, sample_rate: int) -> bytes:
-        if sample_rate == RATE:
-            return pcm
-        if self._resampler is None or sample_rate != self._rate:
-            self._resampler, self._rate = AudioResampler(format="s16", layout="mono", rate=RATE), sample_rate
-        frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
-        frame.planes[0].update(pcm)
-        frame.sample_rate = sample_rate
-        resampled = self._resampler.resample(frame)
-        return b"".join(bytes(out.planes[0])[: out.samples * 2] for out in resampled)

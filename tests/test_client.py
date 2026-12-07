@@ -28,6 +28,7 @@ from nestor_satellite import (
     Body,
     Camera,
     CapabilityNotAllowed,
+    Detection,
     Device,
     Display,
     EnrollmentOutcome,
@@ -41,6 +42,7 @@ from nestor_satellite import (
     SilenceSource,
     TokenStore,
     VoiceActivity,
+    WakeWord,
     Waking,
     wire,
 )
@@ -517,3 +519,24 @@ def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(
         satellite(tmp_path).wake()
     with pytest.raises(ValueError, match="give the microphone"):
         satellite(tmp_path, vad=Quiet())
+
+
+async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tmp_path: Path) -> None:
+    heard: list[tuple[str, int, int]] = []
+
+    class Word(WakeWord):
+        def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
+            heard.append(("word", len(pcm), sample_rate))
+            return None
+
+    class Activity(VoiceActivity):
+        def speech(self, pcm: bytes, sample_rate: int) -> bool:
+            heard.append(("vad", len(pcm), sample_rate))
+            return False
+
+    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake_word=Word(), vad=Activity())  # 48 kHz
+    async with running(device):
+        async with asyncio.timeout(5):
+            while len(heard) < 20:
+                await asyncio.sleep(0.01)
+    assert {(rate, size) for _, size, rate in heard[5:]} == {(16_000, 640)}, "20 ms at 16 kHz, once the filter is full"
