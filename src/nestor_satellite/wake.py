@@ -13,6 +13,10 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W6. Muted, nothing wakes it.
 - W7. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
 
+The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
+reads the gate (`start`, `close`, `read`), and a call reads it whole (`tap`). Woken while Nestor cannot be reached, the
+device says so itself (`unreachable`) and stays asleep.
+
 Ports here need nothing; `nestor_satellite.detectors` implements them (the `wake` extra).
 """
 
@@ -85,6 +89,7 @@ class VoiceActivity(ABC):
 
 type Send = Callable[[str, dict[str, Any]], bool]  # a message needing a capability; False when it cannot go
 type Changed = Callable[[Waking], None]  # returns at once
+type Unreachable = Callable[[], None]  # woken without a core to send to; returns at once
 
 
 @dataclass(slots=True)
@@ -102,8 +107,8 @@ def _keep(heard: deque[_Heard], frame: _Heard) -> None:
 
 
 class WakeGate(AudioSource):
-    """The microphone as the audio connection reads it: silence asleep, the microphone awake. Opened and closed with
-    each audio connection (`start`, `close`); its state, muted included, outlives them."""
+    """The microphone as the audio connection reads it: silence asleep, the microphone awake. `start` and `close`
+    follow the audio connection; the state, muted included, outlives it."""
 
     def __init__(
         self,
@@ -114,39 +119,64 @@ class WakeGate(AudioSource):
         send: Send,
         changed: Changed,
         messages: Messages,
+        unreachable: Unreachable | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sample_rate = microphone.sample_rate
         self._microphone, self._word, self._vad = microphone, word, vad
         self._send, self._changed, self._messages, self._clock = send, changed, messages, clock
+        self._unreachable = unreachable
         self.state = Waking.ASLEEP
         lookback = math.ceil(word.delay_s / FRAME_S) if word is not None else 0
         self._ring: deque[_Heard] = deque(maxlen=lookback)  # what was heard since a word may have ended (W1)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
-        self._listening: asyncio.Task[None] | None = None
+        self._hearing = False  # the microphone is open and read
+        self._connected = False  # an audio connection reads the gate
+        self._taps: set[_Tap] = set()  # calls, which hear the microphone whole
         self._played_at: float | None = None
         self._speaking, self._streak = False, 0  # W7: what was said of the room, and for how long it differs
 
     @property
     def open(self) -> bool:
-        return self._listening is not None
+        """Whether a wake reaches the core: the microphone heard, an audio connection to send it on."""
+        return self._hearing and self._connected
+
+    async def run(self, backoff_s: tuple[float, float] = (0.5, 30.0)) -> None:
+        """For the satellite's life: the microphone open and listened to, opened again with a growing delay when it
+        fails (asleep meanwhile)."""
+        delay = backoff_s[0]
+        while True:
+            try:
+                await self._microphone.start()
+                try:
+                    self._hearing, delay = True, backoff_s[0]
+                    self._forget()
+                    self._speaking, self._streak = False, 0
+                    while True:
+                        self._hear(await self._microphone.read())
+                finally:
+                    self._hearing = False
+                    self.sleep()
+                    await self._microphone.close()
+            except Exception as error:
+                failure = str(error) or type(error).__name__
+                logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=delay))
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, backoff_s[1])
 
     async def start(self) -> None:
-        await self._microphone.start()
-        self._forget()
-        self._speaking, self._streak = False, 0
-        self._listening = asyncio.ensure_future(self._listen())
+        """An audio connection reads the gate."""
+        self._connected = True
 
     async def close(self) -> None:
-        """The audio connection ended: asleep (W4), the microphone closed."""
-        listening, self._listening = self._listening, None
-        if listening is not None:
-            listening.cancel()
-            await asyncio.gather(listening, return_exceptions=True)
-        if self.state is Waking.AWAKE:
-            self._set(Waking.ASLEEP)
-        await self._microphone.close()
+        """The audio connection ended: asleep (W4)."""
+        self._connected = False
+        self.sleep()
+
+    def tap(self) -> AudioSource:
+        """The microphone whole, for a call a person opened: nothing is listened to for waking meanwhile."""
+        return _Tap(self)
 
     async def read(self) -> bytes:
         while self.state is Waking.AWAKE:
@@ -206,18 +236,11 @@ class WakeGate(AudioSource):
         if samples and max(max(samples), -min(samples)) > VOICED_PEAK:
             self._played_at = self._clock()
 
-    async def _listen(self) -> None:
-        try:
-            while True:
-                self._hear(await self._microphone.read())
-        except Exception as error:  # the microphone is gone: asleep until the next connection opens it again
-            logger.warning("%s", self._messages("microphone-failed", error=str(error) or type(error).__name__))
-            self._listening = None
-            self.sleep()
-
     def _hear(self, pcm: bytes) -> None:
-        if self.state is Waking.MUTED:
-            return  # W6: not even listened to
+        for tap in self._taps:
+            tap.offer(pcm)
+        if self.state is Waking.MUTED or self._taps:
+            return  # W6: not even listened to; in a call, the call has the microphone
         speech = self._vad.speech(pcm, self.sample_rate) if self._vad is not None else None
         heard = _Heard(pcm, speech)
         if self.state is Waking.AWAKE:
@@ -231,8 +254,13 @@ class WakeGate(AudioSource):
             self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:
-        if self.state is not Waking.ASLEEP or not self.open or not self._send(AUDIO_CAPTURE, message):
-            return False  # W2, W6; and nobody to wake for without the link
+        if self.state is not Waking.ASLEEP or self._taps:
+            return False  # W2, W6; and a call has the microphone
+        if not self.open or not self._send(AUDIO_CAPTURE, message):
+            self._forget()  # heard once: the word starts over
+            if self._unreachable is not None:
+                self._unreachable()  # nobody to wake for: the device says so, and sleeps on
+            return False
         self._set(Waking.AWAKE)
         self._pending.extend(backlog)
         return True
@@ -262,3 +290,27 @@ class WakeGate(AudioSource):
         for detector in (self._word, self._vad):
             if detector is not None:
                 detector.reset()
+
+
+class _Tap(AudioSource):
+    """The microphone as a call hears it: every frame, from `start` to `close`."""
+
+    def __init__(self, gate: WakeGate) -> None:
+        self.sample_rate = gate.sample_rate
+        self._gate = gate
+        self.heard: asyncio.Queue[bytes] = asyncio.Queue(maxsize=round(BACKLOG_S / FRAME_S))
+
+    async def start(self) -> None:
+        self._gate.sleep()  # the voice stepped aside for the call
+        self._gate._taps.add(self)
+
+    async def close(self) -> None:
+        self._gate._taps.discard(self)
+
+    def offer(self, pcm: bytes) -> None:
+        if self.heard.full():
+            self.heard.get_nowait()  # nobody reads: keep the freshest
+        self.heard.put_nowait(pcm)
+
+    async def read(self) -> bytes:
+        return await self.heard.get()

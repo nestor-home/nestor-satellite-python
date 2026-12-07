@@ -7,6 +7,8 @@ device-code-logged = Pairing code { $code }: enter it in Nestor to pair this dev
 # The device code, aloud: $digits are read one by one. The bundled voice plays a recorded clip for
 # each piece of text between the digits (scripts/voice.py records them): rerun it after changing this.
 device-code-spoken = Pairing code: { $digits }. I repeat: { $digits }.
+# Said aloud by a device woken while Nestor cannot be reached: recorded once (scripts/voice.py), rerun it after a change.
+core-unreachable-spoken = I can't reach Nestor right now.
 # A device with neither screen nor voice.
 device-code-headless = This device has no screen and no voice: to pair it, add it in Nestor with an enrollment code and set NESTOR_PAIRING_URI.
 device-code-expired = The pairing code expired: asking for a new one.
@@ -44,7 +46,7 @@ media-timed-out = The session reached its { $seconds } s limit: ended.
 text-not-sent = Not connected to Nestor: the text was not sent.
 text-not-allowed = Nestor did not allow typing on this device.
 text-too-long = Too long to send: { $max } characters at most.
-microphone-failed = The microphone stopped ({ $error }): asleep until the audio connects again.
+microphone-failed = The microphone failed ({ $error }): trying again in { $seconds } s.
 no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Give it a wake word (--wake-word) or press Enter to talk (--enter-to-talk).
 wake-refused = Not awake: the microphone is muted, or the audio with Nestor is not connected.
 waking = { $state ->
@@ -52,3 +54,4 @@ waking = { $state ->
     [muted] Microphone muted.
    *[asleep] Asleep.
 }
+core-unreachable = Woken, but Nestor cannot be reached: back to sleep.

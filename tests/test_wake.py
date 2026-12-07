@@ -3,6 +3,7 @@ a room that says numbered frames (a frame of value 0 is silence), a word heard l
 anything louder than silence, and the messages the gate sends."""
 
 import asyncio
+import contextlib
 from array import array
 from collections.abc import AsyncGenerator
 from typing import Any
@@ -87,24 +88,46 @@ class Clock:
 
 
 class Device:
-    """The gate as a satellite holds it: what it sent (when linked), and what the body was shown."""
+    """The gate as a satellite holds it: what it sent (when linked), what the body was shown, how often it said that
+    Nestor cannot be reached."""
 
     def __init__(self, *, word: WakeWord | None = None, vad: VoiceActivity | None = None) -> None:
         self.room, self.clock = Room(), Clock()
         self.linked = True
         self.sent: list[tuple[str, str, dict[str, Any]]] = []
         self.shown: list[Waking] = []
+        self.unreachable = 0
         self.gate = WakeGate(self.room, word=word, vad=vad, send=self._send, changed=self.shown.append,
-                             messages=Messages("en"), clock=self.clock)  # fmt: skip
+                             messages=Messages("en"), unreachable=self._unreachable, clock=self.clock)  # fmt: skip
 
     def _send(self, capability: str, message: dict[str, Any]) -> bool:
         if self.linked:
             self.sent.append((capability, message["type"], message["payload"]))
         return self.linked
 
+    def _unreachable(self) -> None:
+        self.unreachable += 1
+
     async def read(self, count: int) -> list[int]:
         """What the audio connection reads next: the value of each frame."""
         return [value(await asyncio.wait_for(self.gate.read(), 1.0)) for _ in range(count)]
+
+
+@contextlib.asynccontextmanager
+async def running(
+    *, word: WakeWord | None = None, vad: VoiceActivity | None = None, connected: bool = True
+) -> AsyncGenerator[Device]:
+    """A device whose microphone is open for its life, with an audio connection to the core when `connected`."""
+    device = Device(word=word, vad=vad)
+    hearing = asyncio.create_task(device.gate.run((0.01, 0.05)))
+    await asyncio.sleep(0)  # the microphone opened
+    if connected:
+        await device.gate.start()
+    try:
+        yield device
+    finally:
+        hearing.cancel()
+        await asyncio.gather(hearing, return_exceptions=True)
 
 
 def listened(device: Device) -> bool:
@@ -115,10 +138,8 @@ def listened(device: Device) -> bool:
 
 @pytest.fixture
 async def device() -> AsyncGenerator[Device]:
-    device = Device(word=Late(), vad=Loud())
-    await device.gate.start()
-    yield device
-    await device.gate.close()
+    async with running(word=Late(), vad=Loud()) as device:
+        yield device
 
 
 async def test_asleep_only_silence_goes_out_whatever_the_room_says(device: Device) -> None:
@@ -150,30 +171,30 @@ async def test_a_manual_wake_sends_what_follows_never_what_came_before(device: D
     assert [kind for _, kind, _ in device.sent].count("observation.wake") == 1
 
 
-async def test_without_a_link_or_an_audio_connection_nothing_wakes_it() -> None:
-    device = Device(word=Late())
-    assert not device.gate.wake(), "no audio connection: nothing would carry the microphone"
-    await device.gate.start()
-    device.linked = False
-    assert not device.gate.wake()
-    await device.room.say(WORD, 1, 2, 3)
-    assert (device.gate.state, device.shown) == (Waking.ASLEEP, [])
-    assert await device.read(1) == [0]
-    await device.gate.close()
+@pytest.mark.parametrize("linked", [True, False], ids=["no audio connection", "no link"])
+async def test_woken_while_nestor_cannot_be_reached_it_says_so_and_sleeps_on(linked: bool) -> None:
+    async with running(word=Late(), connected=not linked) as device:
+        device.linked = linked
+        assert not device.gate.wake()
+        await device.room.say(WORD, *[1] * 12)  # its word, then the room goes on
+        assert (device.unreachable, device.gate.state, device.shown, device.sent) == (2, Waking.ASLEEP, [], [])
+        assert await device.read(1) == [0]
+        device.gate.mute()
+        await device.room.say(WORD, *[1] * 12)
+        assert not device.gate.wake()
+        assert device.unreachable == 2, "muted: nothing to say"
 
 
 async def test_a_device_with_no_trigger_sends_its_microphone_only_right_after_the_cores_question() -> None:
-    device = Device()
-    await device.gate.start()
-    await device.room.say(WORD, 4, 5, 6)
-    assert await device.read(3) == [0, 0, 0]
-    assert not listened(device), "nothing asked aloud"
-    device.gate.played(VOICE)
-    assert listened(device)
-    await device.room.say(7)
-    assert await device.read(1) == [7]
-    assert device.sent == [], "the core opened it: nothing to tell"
-    await device.gate.close()
+    async with running() as device:
+        await device.room.say(WORD, 4, 5, 6)
+        assert await device.read(3) == [0, 0, 0]
+        assert not listened(device), "nothing asked aloud"
+        device.gate.played(VOICE)
+        assert listened(device)
+        await device.room.say(7)
+        assert await device.read(1) == [7]
+        assert device.sent == [], "the core opened it: nothing to tell"
 
 
 async def test_awake_until_the_core_puts_it_to_sleep_and_its_word_again_changes_nothing(device: Device) -> None:
@@ -204,25 +225,42 @@ async def test_a_person_cuts_it_off_and_the_core_is_told(device: Device) -> None
     assert await device.read(1) == [0]
 
 
-async def test_losing_the_audio_puts_it_to_sleep_and_the_microphone_is_released(device: Device) -> None:
+async def test_losing_the_audio_puts_it_to_sleep_and_it_listens_for_its_word_on(device: Device) -> None:
     device.gate.wake()
     await device.gate.close()
-    assert (device.gate.state, device.shown, device.room.closed) == (Waking.ASLEEP, [Waking.AWAKE, Waking.ASLEEP], 1)
-    assert not device.gate.wake()
+    assert (device.gate.state, device.shown, device.room.closed) == (Waking.ASLEEP, [Waking.AWAKE, Waking.ASLEEP], 0)
     await device.gate.start()
-    assert device.gate.wake(), "the next audio connection opens it again"
+    assert device.gate.wake(), "the next audio connection carries it again"
 
 
-async def test_a_microphone_that_stops_puts_it_to_sleep(caplog: pytest.LogCaptureFixture) -> None:
-    device = Device()
-    await device.gate.start()
+async def test_a_microphone_that_fails_puts_it_to_sleep_and_is_opened_again(caplog: pytest.LogCaptureFixture) -> None:
+    async with running() as device:
+        device.gate.wake()
+        device.room.broken = True
+        await device.room.say(1)
+        assert device.gate.state is Waking.ASLEEP
+        assert "The microphone failed (unplugged)" in caplog.text
+        assert not device.gate.wake(), "nothing heard meanwhile"
+        device.room.broken = False
+        async with asyncio.timeout(1):
+            while not device.gate.wake():
+                await asyncio.sleep(0.01)
+        assert (device.room.opened, device.room.closed) == (2, 1)
+    assert device.room.closed == 2, "released at the end of the satellite's life"
+
+
+async def test_a_call_hears_the_microphone_whole_and_nothing_wakes_it_meanwhile(device: Device) -> None:
     device.gate.wake()
-    device.room.broken = True
-    await device.room.say(1)
-    assert device.gate.state is Waking.ASLEEP
-    assert "The microphone stopped (unplugged)" in caplog.text
+    call = device.gate.tap()
+    await call.start()
+    assert device.gate.state is Waking.ASLEEP, "the voice stepped aside"
+    await device.room.say(WORD, *[1] * 12)
+    assert [value(await call.read()) for _ in range(3)] == [WORD, 1, 1]
     assert not device.gate.wake()
-    await device.gate.close()
+    assert device.unreachable == 0, "busy in a call, not unreachable"
+    await call.close()
+    await device.room.say(WORD, *[1] * 12)
+    assert device.gate.state is Waking.AWAKE
 
 
 async def test_the_core_opens_listening_only_right_after_its_voice_was_played(device: Device) -> None:
@@ -251,7 +289,7 @@ async def test_a_muted_microphone_wins_over_everything(device: Device) -> None:
     assert await device.read(2) == [0, 0]
     await device.gate.close()
     await device.gate.start()
-    assert not device.gate.wake(), "muted until a person unmutes it"
+    assert not device.gate.wake(), "muted until a person unmutes it, the audio connection lost or not"
     device.gate.mute()
     device.gate.unmute()
     device.gate.unmute()
@@ -270,9 +308,7 @@ async def test_asleep_it_says_when_people_speak_once_it_lasts(device: Device) ->
 
 
 async def test_awake_it_says_nothing_of_the_room_the_core_hears_it() -> None:
-    device = Device(vad=Loud())
-    await device.gate.start()
-    device.gate.wake()
-    await device.room.say(*[4] * 20)
-    assert [kind for _, kind, _ in device.sent] == ["observation.wake"]
-    await device.gate.close()
+    async with running(vad=Loud()) as device:
+        device.gate.wake()
+        await device.room.say(*[4] * 20)
+        assert [kind for _, kind, _ in device.sent] == ["observation.wake"]

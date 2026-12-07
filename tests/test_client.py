@@ -5,7 +5,9 @@ core closes it."""
 import asyncio
 import contextlib
 import logging
+import wave
 from collections.abc import AsyncGenerator
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -187,6 +189,15 @@ def test_an_observation_the_household_did_not_allow_is_refused(tmp_path: Path) -
         sensor.person_detected(1, 0.9)
 
 
+def recorded(path: str) -> bytes:
+    """A clip of the SDK's recorded voice (16 kHz)."""
+    with files("nestor_satellite").joinpath("voice", path).open("rb") as file, wave.open(file) as clip:
+        return clip.readframes(clip.getnframes())
+
+
+UNREACHABLE_FR = recorded("fr/je-n-arrive-pas-a-joindre-nestor-pour-le-moment.wav")
+
+
 class CountingSource(SilenceSource):
     def __init__(self) -> None:
         super().__init__()
@@ -215,17 +226,24 @@ async def test_an_unreachable_core_is_retried_until_cancelled_and_audio_is_relea
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     source, sink = CountingSource(), CountingSink()
+    sink.sample_rate = 16_000  # the clips' own rate
     speaker = satellite(tmp_path, source=source, sink=sink, display=Screen(), backoff_s=(0.01, 0.05), locale="fr")
     running = asyncio.create_task(speaker.run())
     async with asyncio.timeout(10):
         while caplog.text.count("La liaison avec Nestor a échoué") < 3:
             await asyncio.sleep(0.01)
     assert not running.done(), "a core that is down is not a reason to stop"
+    assert not speaker.wake(), "woken, it cannot reach Nestor"
+    async with asyncio.timeout(10):
+        while len(sink.played) < len(UNREACHABLE_FR):
+            await asyncio.sleep(0.01)
+    assert bytes(sink.played) == UNREACHABLE_FR, "it says so itself, in its language"
+    assert speaker.waking is Waking.ASLEEP
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
     assert (sink.opened, sink.closed) == (1, 1)
-    assert source.opened == 0, "the microphone opens for an audio connection only"
+    assert (source.opened, source.closed) == (1, 1), "the microphone, open for the satellite's life to hear its word"
     assert "Pairing code" not in caplog.text
 
 
@@ -399,7 +417,7 @@ async def test_failed_audio_is_offered_again_and_a_refused_token_pairs_again(
             async with asyncio.timeout(10):
                 while not core.service.pending():  # 401 on the next offer: it asks for a device code
                     await asyncio.sleep(0.02)
-    assert source.opened >= 2 and source.opened == source.closed, "the microphone, for each offer only"
+    assert source.opened == source.closed == 1, "the microphone, open for the satellite's life, not for each offer"
     assert "Nestor no longer knows this device" in caplog.text
 
 

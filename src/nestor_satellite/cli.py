@@ -144,15 +144,17 @@ async def serve(satellite: Satellite, *, typing: bool, talking: bool = False) ->
     without `typing`) wakes it or cuts it off."""
     if not typing and not talking:
         return await satellite.run()
-    reading = asyncio.create_task(_read(satellite, typing=typing, talking=talking))
+    reading = asyncio.create_task(follow_stdin(satellite, typing=typing, talking=talking))
     try:
         await satellite.run()
     finally:
         reading.cancel()
 
 
-async def _read(satellite: Satellite, *, typing: bool, talking: bool) -> None:
-    """Lines of stdin, read in a daemon thread (a blocked read never holds the process), handled as they come."""
+async def follow_stdin(satellite: Satellite, *, typing: bool = False, talking: bool = False) -> None:
+    """The lines typed on standard input, until it ends, for any satellite run from a terminal: with `typing`, each
+    line is sent as typed text; with `talking`, an empty line (any line without `typing`) wakes the satellite, or cuts
+    it off when awake. Read in a daemon thread: a blocked read never holds the process."""
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str | None] = asyncio.Queue()
 

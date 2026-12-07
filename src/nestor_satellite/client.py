@@ -73,6 +73,7 @@ from nestor_satellite.update import Updater, Updates
 from nestor_satellite.wake import VoiceActivity, WakeGate, WakeWord, Waking
 
 if TYPE_CHECKING:
+    from nestor_satellite.speech import RecordedVoice
     from nestor_satellite.video import CameraFeed
     from nestor_satellite.webrtc import WebRtcAudio, WebRtcMedia
 
@@ -178,11 +179,8 @@ class Satellite:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
             self._media = _webrtc_media(ice_servers)
-        speech = None
-        if sink is not None and display is None and voice is None:
-            from nestor_satellite.speech import SpokenCode  # the voice extra is there: audio needs it
-
-            speech = SpokenCode(sink, self.messages)
+        self._recorded: RecordedVoice | None = _recorded(sink, self.messages) if sink is not None else None
+        speech = self._recorded if display is None and voice is None else None
         wired = [
             name
             for name, given in ((TEXT_INPUT, text_input), (TEXT_DISPLAY, text_display is not None),
@@ -202,7 +200,7 @@ class Satellite:
         self._source, self._sink = source, sink
         self._gate = (
             WakeGate(source, word=wake_word, vad=vad, send=self._offer, changed=self.body.waking,
-                     messages=self.messages)
+                     messages=self.messages, unreachable=self._unreachable)
             if source is not None
             else None
         )  # fmt: skip
@@ -239,6 +237,7 @@ class Satellite:
             await self._sink.start()
         delay = self._backoff[0]
         watching = asyncio.create_task(self.updates.watch()) if self.updates is not None else None
+        hearing = asyncio.create_task(self._gate.run(self._backoff)) if self._gate is not None else None
         try:
             async with httpx.AsyncClient(base_url=self.core, timeout=10, transport=self._transport) as http:
                 while True:
@@ -269,6 +268,9 @@ class Satellite:
         finally:
             if watching is not None:
                 watching.cancel()
+            if hearing is not None:
+                hearing.cancel()
+                await asyncio.gather(hearing, return_exceptions=True)  # the microphone closed
             if self._sink is not None:
                 await self._sink.close()
 
@@ -454,7 +456,7 @@ class Satellite:
             video = await feed.open() if intent.video and feed is not None else None
             try:
                 await media.connect(http, device, token, intent.session, video=video,
-                                    source=self._source if intent.audio else None,
+                                    source=self._call_microphone() if intent.audio else None,
                                     sink=self._sink if intent.audio else None)  # fmt: skip
             finally:
                 if video is not None and feed is not None:
@@ -501,6 +503,15 @@ class Satellite:
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 1)))
             await asyncio.sleep(delay)
 
+    def _unreachable(self) -> None:
+        """Woken while Nestor cannot be reached: the device says so with its recorded voice, unless it is speaking."""
+        logger.warning("%s", self.messages("core-unreachable"))
+        if self._recorded is not None and not self._recorded.speaking:
+            self._recorded.say("core-unreachable-spoken")
+
+    def _call_microphone(self) -> AudioSource | None:
+        return self._gate.tap() if self._gate is not None else self._source
+
     def _played(self, pcm: bytes) -> None:
         self.body.heartbeat()
         if self._gate is not None:
@@ -546,6 +557,12 @@ def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
     from nestor_satellite.webrtc import WebRtcMedia  # importable: the camera or the audio needed it already
 
     return WebRtcMedia(ice_servers)
+
+
+def _recorded(sink: AudioSink, messages: Messages) -> "RecordedVoice":
+    from nestor_satellite.speech import RecordedVoice  # the voice extra is there: audio needs it
+
+    return RecordedVoice(sink, messages)
 
 
 def _feed(camera: Camera) -> "CameraFeed":

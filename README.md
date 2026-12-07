@@ -58,7 +58,8 @@ others (body, sensors).
 The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something wakes it: its word,
 heard on the device (`pip install 'nestor-satellite[wake]'`), or a person through its program (a button, a touch).
 Nestor puts it back to sleep once it has answered, and may keep listening right after a question it asked aloud. A
-device with no trigger never sends its microphone otherwise.
+device with no trigger never sends its microphone otherwise. Woken while Nestor cannot be reached, a device with a
+speaker says so in its own recorded voice and goes back to sleep.
 
 ```python
 from nestor_satellite.detectors import MicroWakeWord, SileroVad
@@ -75,7 +76,8 @@ switch.on_mute = satellite.mute  # wins over everything until satellite.unmute()
 ```
 
 The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word
-model: an empty line wakes it, another cuts it off. The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
+model: an empty line wakes it, another cuts it off (`nestor_satellite.cli.follow_stdin` does the same for a driver
+run from a terminal). The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
 come with the extra. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
 A camera (`pip install 'nestor-satellite[video]'`) is filmed only in a session a person opens in

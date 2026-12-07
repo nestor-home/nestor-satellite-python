@@ -65,7 +65,7 @@ tests/            behaviour tests, including the server's black-box conformance 
    refused enrollment code is never sent again, `429` waits `Retry-After`. Pairing methods are
    derived from the outputs and inputs a driver gives, never declared by hand.
 7. **The voice clips are owned here.** `voice/` is recorded by `uv run --with kokoro-onnx==0.6.1 python
-   scripts/voice.py` from `device-code-spoken`: change that sentence, record again, measure with
+   scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record again, measure with
    `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
    licence allows redistribution, written in `voice/LICENSE`.
 8. **Voice is an extra.** The base package (pairing, link, text, intents, observations) never imports

@@ -7,6 +7,7 @@ device-code-logged = Code d'appairage { $code } : saisissez-le dans Nestor pour 
 # Le code de l'appareil, à voix haute : $digits sont lus un par un. La voix fournie joue un extrait
 # enregistré pour chaque texte entre les chiffres (scripts/voice.py) : le relancer après une modification.
 device-code-spoken = Code d'appairage : { $digits }. Je répète : { $digits }.
+core-unreachable-spoken = Je n'arrive pas à joindre Nestor pour le moment.
 # Un appareil sans écran ni voix.
 device-code-headless = Cet appareil n'a ni écran ni voix : pour l'appairer, ajoutez-le dans Nestor avec un code d'enrôlement et renseignez NESTOR_PAIRING_URI.
 device-code-expired = Le code d'appairage a expiré : demande d'un nouveau code.
@@ -44,7 +45,7 @@ media-timed-out = La session a atteint sa limite de { $seconds } s : terminée.
 text-not-sent = Pas de liaison avec Nestor : le texte n'a pas été envoyé.
 text-not-allowed = Nestor n'a pas autorisé la saisie de texte sur cet appareil.
 text-too-long = Trop long pour être envoyé : { $max } caractères au plus.
-microphone-failed = Le micro s'est arrêté ({ $error }) : endormi jusqu'à la reconnexion de l'audio.
+microphone-failed = Le micro a échoué ({ $error }) : nouvel essai dans { $seconds } s.
 no-trigger = Rien ne réveille cet appareil : son micro ne part vers Nestor que juste après une question posée à voix haute par Nestor. Donnez-lui un mot de réveil (--wake-word) ou appuyez sur Entrée pour parler (--enter-to-talk).
 wake-refused = Pas réveillé : le micro est coupé, ou l'audio avec Nestor n'est pas connecté.
 waking = { $state ->
@@ -52,3 +53,4 @@ waking = { $state ->
     [muted] Micro coupé.
    *[asleep] Endormi.
 }
+core-unreachable = Réveillé, mais Nestor est injoignable : retour au sommeil.

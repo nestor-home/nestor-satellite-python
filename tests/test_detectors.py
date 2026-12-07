@@ -98,12 +98,13 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     gate = WakeGate(clip, word=MicroWakeWord(), vad=SileroVad(),
                     send=lambda _capability, message: sent.append(message["type"]) or True,
                     changed=lambda _state: woke.append(clip.said), messages=Messages("en"))  # fmt: skip
+    hearing = asyncio.create_task(gate.run())
     await gate.start()
     async with asyncio.timeout(5):
         while not woke:
             await asyncio.sleep(0)
         out = [await gate.read() for _ in range(150)]
-    await gate.close()
+    hearing.cancel()
     assert sent[-1:] == ["observation.wake"], "people spoke, then the word"
     detected, end = woke[0] - 1, max(i for i, pcm in enumerate(frames) if loud(pcm))
     after_word = max(i for i in range(detected) if not loud(frames[i]))  # the breath between "Jarvis" and "turn"

@@ -10,7 +10,7 @@ import pytest
 from nestor_satellite import speech
 from nestor_satellite.audio import RecordingSink
 from nestor_satellite.i18n import LANGUAGES, Messages
-from nestor_satellite.speech import Clip, Pause, SpokenCode, announcement, key, pieces
+from nestor_satellite.speech import Clip, Pause, RecordedVoice, announcement, key, pieces
 
 VOICE = files("nestor_satellite").joinpath("voice")
 INDEX = json.loads(VOICE.joinpath("index.json").read_text("utf-8"))
@@ -39,6 +39,7 @@ def test_in_french_it_says_the_french_sentence() -> None:
 @pytest.mark.parametrize("lang", LANGUAGES)
 def test_every_piece_of_every_sentence_and_every_digit_has_a_clip(lang: str) -> None:
     texts = {key(piece) for piece in pieces(Messages(lang))} - {""} | {str(d) for d in range(10)}
+    texts |= {key(Messages(lang)(sentence)) for sentence in speech.SENTENCES}
     assert set(INDEX["languages"][lang]) == texts
     for text in texts:
         with VOICE.joinpath(INDEX["languages"][lang][text]).open("rb") as file, wave.open(file) as recorded:
@@ -54,15 +55,15 @@ def test_the_clips_say_where_they_come_from_and_under_which_licence() -> None:
 def test_a_language_without_clips_is_said_in_english(monkeypatch: pytest.MonkeyPatch) -> None:
     english_only = INDEX | {"languages": {"en": INDEX["languages"]["en"]}}
     monkeypatch.setattr(speech, "index", lambda: english_only)
-    voice = SpokenCode(RecordingSink(), Messages("fr"))
+    voice = RecordedVoice(RecordingSink(), Messages("fr"))
     assert voice.language == "en"
-    assert SpokenCode(RecordingSink(), Messages("de")).language == "en", "no catalogue either"
+    assert RecordedVoice(RecordingSink(), Messages("de")).language == "en", "no catalogue either"
 
 
 async def test_the_speaker_plays_the_clips_and_the_pauses_in_order() -> None:
     sink = RecordingSink(16_000)
-    voice = SpokenCode(sink, Messages("fr"), sleep=no_wait)
-    voice.say("05")
+    voice = RecordedVoice(sink, Messages("fr"), sleep=no_wait)
+    voice.say_code("05")
     await voice.finished()
 
     def pause(ms: int) -> bytes:
@@ -75,11 +76,23 @@ async def test_the_speaker_plays_the_clips_and_the_pauses_in_order() -> None:
     assert not voice.speaking
 
 
+@pytest.mark.parametrize(("lang", "said"), [("en", "I can't reach Nestor right now"),
+                                            ("fr", "Je n'arrive pas à joindre Nestor pour le moment")])  # fmt: skip
+async def test_it_says_that_nestor_cannot_be_reached_in_the_devices_language(lang: str, said: str) -> None:
+    sink = RecordingSink(16_000)
+    voice = RecordedVoice(sink, Messages(lang), sleep=no_wait)
+    voice.say("core-unreachable-spoken")
+    await voice.finished()
+    assert bytes(sink.played) == clip(lang, said)
+    with pytest.raises(ValueError, match="no recorded clip"):
+        voice.say("device-code-shown")
+
+
 async def test_the_clips_are_played_at_the_speakers_rate() -> None:
     slow, fast = RecordingSink(16_000), RecordingSink(48_000)
     for sink in (slow, fast):
-        voice = SpokenCode(sink, Messages("en"), sleep=no_wait)
-        voice.say("8")
+        voice = RecordedVoice(sink, Messages("en"), sleep=no_wait)
+        voice.say_code("8")
         await voice.finished()
     assert len(fast.played) == pytest.approx(3 * len(slow.played), rel=0.01)
 
@@ -100,8 +113,8 @@ class Clocked(RecordingSink):
 
 async def test_it_plays_in_real_time_and_stops_at_once() -> None:
     sink = Clocked()
-    voice = SpokenCode(sink, Messages("en"))
-    voice.say("123456")
+    voice = RecordedVoice(sink, Messages("en"))
+    voice.say_code("123456")
     await asyncio.sleep(0.4)
     voice.stop()
     played = len(sink.played)
@@ -114,10 +127,10 @@ async def test_it_plays_in_real_time_and_stops_at_once() -> None:
 
 async def test_a_new_code_replaces_the_one_being_said() -> None:
     sink = RecordingSink(16_000)
-    voice = SpokenCode(sink, Messages("en"))
-    voice.say("111111")
+    voice = RecordedVoice(sink, Messages("en"))
+    voice.say_code("111111")
     await asyncio.sleep(0.2)
-    voice.say("222222")
+    voice.say_code("222222")
     voice.stop()
     await voice.finished()
     assert not voice.speaking

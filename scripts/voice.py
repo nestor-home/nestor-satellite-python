@@ -1,10 +1,11 @@
-"""Record the clips the SDKs play to say a device code (`src/nestor_satellite/voice/`), with Kokoro.
+"""Record the clips the SDKs play to say a device code, and the sentences they say by themselves
+(`src/nestor_satellite/voice/`), with Kokoro.
 
     uv run --with kokoro-onnx==0.6.1 python scripts/voice.py
 
-For each language: the ten digits, and each piece of text of the catalogue's `device-code-spoken`
-around the digits. Run it again after changing that sentence, then copy `voice/` to the TypeScript
-and Rust SDKs. Same model, same voices, same machine: same clips.
+For each language: the ten digits, each piece of text of the catalogue's `device-code-spoken`
+around the digits, and each sentence of `speech.SENTENCES`. Run it again after changing them, then
+copy `voice/` to the TypeScript and Rust SDKs. Same model, same voices, same machine: same clips.
 
 Kokoro's weights are Apache-2.0 and its training data permissive (see `voice/LICENSE`). Piper was
 measured first and set aside: its French voices are either unintelligible (fr_FR-mls) or derived
@@ -26,7 +27,7 @@ from av import AudioFrame, AudioResampler
 from kokoro_onnx import EspeakConfig, Kokoro
 
 from nestor_satellite.i18n import LANGUAGES, Messages
-from nestor_satellite.speech import key, pieces
+from nestor_satellite.speech import SENTENCES, key, pieces
 
 OUT = Path(__file__).parent.parent / "src" / "nestor_satellite" / "voice"
 CACHE = Path.home() / ".cache" / "nestor-satellite-voice"
@@ -94,6 +95,7 @@ def main() -> None:
         for lang in LANGUAGES:
             texts = {str(d): DIGITS[lang].get(str(d), f"{d}.") for d in range(10)}
             texts |= {t: f"{t}." for t in map(key, pieces(Messages(lang))) if t}
+            texts |= {key(Messages(lang)(sentence)): Messages(lang)(sentence) for sentence in SENTENCES}
             clips = {}
             (OUT / lang).mkdir(parents=True)
             for text, spoken in texts.items():
@@ -110,9 +112,10 @@ def main() -> None:
 
 
 LICENSE = """\
-The clips in this folder say a satellite's pairing code. They were recorded by scripts/voice.py in
-nestor-satellite-python with Kokoro-82M v1.0 (https://huggingface.co/hexgrad/Kokoro-82M, Apache-2.0
-weights, trained on permissive or non-copyrighted audio), run by kokoro-onnx 0.6.1 (MIT):
+The clips in this folder say a satellite's pairing code, and that Nestor cannot be reached. They were
+recorded by scripts/voice.py in nestor-satellite-python with Kokoro-82M v1.0
+(https://huggingface.co/hexgrad/Kokoro-82M, Apache-2.0 weights, trained on permissive or
+non-copyrighted audio), run by kokoro-onnx 0.6.1 (MIT):
 
 - en: voice af_heart;
 - fr: voice ff_siwis, trained on the SIWIS French Speech Synthesis Database
