@@ -54,7 +54,8 @@ def speech_activity(active: bool) -> dict[str, Any]:
 
 
 def wake(by: WakeBy, word: str | None = None, score: float | None = None) -> dict[str, Any]:
-    """The device woke (W2, W3): by its `word`, heard with `score`, or by a manual action, with neither."""
+    """The device woke (W2, W3, W5): by its `word`, heard with `score`; by a manual action or the core's
+    `intent.listen`, with neither."""
     if (by is WakeBy.WORD) != (word is not None and score is not None):
         raise ProtocolError("a word and its score go with a wake by word, and only with it")
     if word is None or score is None:

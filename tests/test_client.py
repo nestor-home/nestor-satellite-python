@@ -492,7 +492,7 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             await asyncio.sleep(0.5)
             core.voice.talking = False
             await link.send_raw("intent.listen", {}, id="listen-2")
-            await link.next_of("ack")
+            assert (await link.next_of("observation.wake"))["payload"] == {"by": "listen"}, "it confirms (W5)"
             assert await heard(session, loud=True), "right after its question, the core listens (W5)"
             assert device.cancel()
             assert (await link.next_of("observation.wake.cancelled"))["payload"] == {}

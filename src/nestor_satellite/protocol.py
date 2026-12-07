@@ -66,6 +66,7 @@ class WakeBy(StrEnum):
 
     WORD = "word"  # its wake word, heard on the device
     MANUAL = "manual"  # a button, a touch, its program
+    LISTEN = "listen"  # the core's `intent.listen`, accepted right after its voice played (W5)
 
 
 class SleepReason(StrEnum):

@@ -193,7 +193,7 @@ async def test_a_device_with_no_trigger_sends_its_microphone_only_right_after_th
         assert listened(device)
         await device.room.say(7)
         assert await device.read(1) == [7]
-        assert device.sent == [], "the core opened it: nothing to tell"
+        assert device.sent == [(AUDIO_CAPTURE, "observation.wake", {"by": "listen"})], "it confirms, once"
 
 
 async def test_awake_until_the_core_puts_it_to_sleep_and_its_word_again_changes_nothing(device: Device) -> None:
@@ -274,8 +274,11 @@ async def test_the_core_opens_listening_only_right_after_its_voice_was_played(de
     assert not listened(device), "too long ago"
     device.gate.played(VOICE)
     device.clock.now += 2.9
+    assert [payload for _, kind, payload in device.sent if kind == "observation.wake"] == [], "ignored: nothing sent"
     assert listened(device)
-    assert "observation.wake" not in [kind for _, kind, _ in device.sent], "the core asked: nothing to tell it"
+    assert [payload for _, kind, payload in device.sent if kind == "observation.wake"] == [{"by": "listen"}]
+    assert listened(device), "already awake"
+    assert len([kind for _, kind, _ in device.sent if kind == "observation.wake"]) == 1, "confirmed once"
     await device.room.say(8)
     assert await device.read(1) == [8]
 

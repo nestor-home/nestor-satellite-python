@@ -9,7 +9,8 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
   (to the voice activity's own delay: `ONSET`).
 - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the audio.
   Its word said again while awake changes nothing.
-- W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s.
+- W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
+  `observation.wake` (`by: listen`) and sends its microphone at once; otherwise it sends nothing (the ack only).
 - W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
@@ -206,11 +207,17 @@ class WakeGate(AudioSource):
             self._set(Waking.ASLEEP)
 
     def handle(self, intent: wire.WakeIntent) -> None:
-        """An intent of the link: `intent.sleep`, or `intent.listen` (W5), which wakes it only if it just played the
-        core's voice."""
+        """An intent of the link: `intent.sleep`, or `intent.listen` (W5), which wakes it only if it is asleep and
+        just played the core's voice: confirmed by `observation.wake` (`by: listen`), the core counts it awake on it."""
         if isinstance(intent, wire.SleepIntent):
             self.sleep()
-        elif self.open and self._played_at is not None and self._clock() - self._played_at <= LISTEN_AFTER_S:
+        elif (
+            self.state is Waking.ASLEEP
+            and self.open
+            and self._played_at is not None
+            and self._clock() - self._played_at <= LISTEN_AFTER_S
+            and self._send(AUDIO_CAPTURE, wire.wake(WakeBy.LISTEN))
+        ):
             self._set(Waking.AWAKE)
 
     def played(self, pcm: bytes) -> None:

@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -19,11 +20,11 @@ from nestor_satellite import (
     PatternCamera,
     RecordingSink,
     Satellite,
-    SilenceSource,
     TokenStore,
     Updater,
 )
 
+from .room import Hum
 from .test_update import Source
 
 ENGLISH = FluentLocalizer(catalogue_dirs(["nestor"]))  # the suite's checks, as its report names them
@@ -81,7 +82,7 @@ class Driver:
         tokens = TokenStore(launch.state / "token.json")
         if self.stale_token:  # paired with a previous core: refused, then paired again
             tokens.save(launch.url, self.manifest.device.id, "nst1_from-another-life")
-        audio: dict[str, Any] = {"source": SilenceSource(), "sink": self.sink} if self.voice else {}
+        audio: dict[str, Any] = {"source": Hum(), "sink": self.sink} if self.voice else {}
         text: dict[str, Any] = (
             {"text_display": lambda shown, _final: self.shown.append(shown), "text_input": True} if self.text else {}
         )
@@ -150,10 +151,11 @@ async def test_the_text_only_command_line_satellite_conforms_without_the_voice_e
 
 
 def _without_sound_card(command: list[str]) -> list[str]:
-    """The command, with PortAudio replaced by silence: CI machines have no sound card."""
+    """The command, with PortAudio replaced by a humming room: CI machines have no sound card."""
     stub = (
-        "import sys, types; from nestor_satellite import SilenceSource, RecordingSink; "
-        "import nestor_satellite.devices as d; d.Microphone = lambda **_: SilenceSource(); "
+        f"import sys; sys.path.insert(0, {str(Path(__file__).parent)!r}); from room import Hum; "
+        "from nestor_satellite import RecordingSink; "
+        "import nestor_satellite.devices as d; d.Microphone = lambda **_: Hum(); "
         "d.Speaker = lambda **_: RecordingSink(); "
     )
     return [command[0], "-c", stub + command[2], *command[3:]]
