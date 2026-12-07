@@ -141,7 +141,7 @@ class MediaSessions:
             self._hanging_up.discard(task)
             if self._call == intent.session:
                 self._call = None
-            if self._call is None:
+            if self._call is None and not self._hanging_up:
                 self._voice.start()
         self._indicate()
 

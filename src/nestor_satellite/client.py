@@ -406,6 +406,8 @@ class Satellite:
                             continue
                         waiting.reschedule(None)
                         welcomed, self.welcome, self._outbox = True, welcome, outbox
+                        if self._gate is not None:
+                            self._gate.linked()
                         if (
                             self._feed is not None
                             and url.startswith("ws:")

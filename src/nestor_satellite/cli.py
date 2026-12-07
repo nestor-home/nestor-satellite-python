@@ -94,6 +94,8 @@ def build(args: argparse.Namespace) -> Satellite:
     options: dict[str, Any] = {}
     if not args.voice and (args.wake_word or args.enter_to_talk):
         raise ValueError("waking opens the microphone: --wake-word and --enter-to-talk need the voice")
+    if args.wake_threshold is not None and not args.wake_word:
+        raise ValueError("--wake-threshold goes with --wake-word")
     if args.voice:
         from nestor_satellite.devices import Microphone, Speaker
 

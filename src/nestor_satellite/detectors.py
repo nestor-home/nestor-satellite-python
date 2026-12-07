@@ -16,6 +16,7 @@ from pymicro_wakeword import MicroWakeWordFeatures, Model
 from pysilero_vad import SileroVoiceActivityDetector
 
 from nestor_satellite.wake import Detection, VoiceActivity, WakeWord
+from nestor_satellite.wire import WORD_MAX
 
 RATE = 16_000
 BUILT_IN = tuple(model.value for model in Model)
@@ -37,6 +38,8 @@ class MicroWakeWord(WakeWord):
         if threshold is not None and not 0 < threshold < 1:
             raise ValueError("a wake word threshold is between 0 and 1")
         self.word = self._engine.wake_word
+        if not 0 < len(self.word) <= WORD_MAX:
+            raise ValueError(f"the model's wake word holds 1 to {WORD_MAX} characters")
         self.threshold = self._engine.probability_cutoff if threshold is None else threshold
         self._features = MicroWakeWordFeatures()
         self._down = Downsampler()

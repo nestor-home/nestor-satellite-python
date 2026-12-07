@@ -1,6 +1,7 @@
 """The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE), as a 48 kHz microphone gives it."""
 
 import asyncio
+import json
 import shutil
 import wave
 from array import array
@@ -67,6 +68,16 @@ def test_a_wake_word_model_is_built_in_or_a_microwakeword_file(tmp_path: Path) -
         MicroWakeWord(threshold=1.5)
 
 
+@pytest.mark.parametrize("named", ["", "x" * 65], ids=["no word", "too long a word"])
+def test_a_model_whose_word_cannot_be_reported_is_refused(tmp_path: Path, named: str) -> None:
+    models = Path(pymicro_wakeword.__file__).parent / "models"
+    config = json.loads((models / "okay_nabu.json").read_text())
+    (tmp_path / "custom.json").write_text(json.dumps(config | {"wake_word": named}))
+    shutil.copy(models / config["model"], tmp_path / config["model"])
+    with pytest.raises(ValueError, match="1 to 64 characters"):
+        MicroWakeWord(tmp_path / "custom.json")
+
+
 def test_silero_tells_speech_from_silence() -> None:
     vad = SileroVad()
     said = [vad.speech(pcm, 48_000) for pcm in recorded("garden.wav")]
@@ -100,7 +111,7 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
                     changed=lambda _state: woke.append(clip.said), messages=Messages("en"),
                     unreachable=lambda: None)  # fmt: skip
     hearing = asyncio.create_task(gate.run())
-    await gate.start()
+    await gate.read()  # an audio connection reads the gate
     async with asyncio.timeout(30):  # a guard, not a measure: the first inferences are slow on a busy machine
         while not woke:
             await asyncio.sleep(0)

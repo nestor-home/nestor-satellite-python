@@ -216,6 +216,8 @@ def test_a_wake_word_brings_its_detectors_and_says_people_speak(tmp_path: Path) 
     assert SPEECH_ACTIVITY in listening.manifest.names
     with pytest.raises(ValueError, match="need the voice"):
         cli.build(cli.parse([*common, "--no-voice", "--text", "--enter-to-talk"]))
+    with pytest.raises(ValueError, match="goes with --wake-word"):
+        cli.build(cli.parse([*common, "--enter-to-talk", "--wake-threshold", "0.8"]))
 
 
 def test_a_satellite_nothing_wakes_says_so(

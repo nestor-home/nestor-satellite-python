@@ -140,7 +140,7 @@ async def running(
     hearing = asyncio.create_task(device.gate.run((0.01, 0.05)))
     await asyncio.sleep(0)  # the microphone opened
     if connected:
-        await device.gate.start()
+        await device.read(1)  # an audio connection reads the gate
     try:
         yield device
     finally:
@@ -249,7 +249,7 @@ async def test_losing_the_audio_puts_it_to_sleep_and_it_listens_for_its_word_on(
     device.gate.wake()
     await device.gate.close()
     assert (device.gate.state, device.shown, device.room.closed) == (Waking.ASLEEP, [Waking.AWAKE, Waking.ASLEEP], 0)
-    await device.gate.start()
+    await device.read(1)
     assert device.gate.wake(), "the next audio connection carries it again"
 
 
@@ -359,3 +359,38 @@ async def test_when_the_microphone_closes_people_are_no_longer_heard_speaking() 
         await device.room.say(4)
         activity = [payload for capability, _, payload in device.sent if capability == SPEECH_ACTIVITY]
         assert activity == [{"active": True}, {"active": False}]
+
+
+async def test_a_wake_while_the_audio_connection_is_negotiated_is_one_nestor_cannot_hear() -> None:
+    async with running(connected=False) as device:
+        await device.gate.start()  # offered, not yet connected
+        assert not device.gate.wake()
+        assert (device.unreachable, device.sent) == (1, [])
+        await device.read(1)
+        assert device.gate.wake()
+
+
+async def test_after_a_wake_and_on_a_new_link_people_still_speaking_are_said_to_speak(device: Device) -> None:
+    await device.room.say(*[4] * 12)
+    device.gate.wake()
+    device.gate.handle(wire.SleepIntent())  # awake, the core forgot what it was told of the room
+    await device.room.say(*[4] * 12)
+    device.gate.linked()  # a new link: the core knows nothing yet
+    await device.room.say(*[4] * 12)
+    activity = [payload for capability, _, payload in device.sent if capability == SPEECH_ACTIVITY]
+    assert activity == [{"active": True}] * 3
+
+
+async def test_a_speech_the_core_could_not_be_told_is_told_once_it_can(device: Device) -> None:
+    device.linked = False
+    await device.room.say(*[4] * 12)
+    device.linked = True
+    await device.room.say(4)
+    activity = [payload for capability, _, payload in device.sent if capability == SPEECH_ACTIVITY]
+    assert activity == [{"active": True}]
+
+
+async def test_a_call_cannot_take_a_microphone_that_is_not_open() -> None:
+    device = Device()
+    with pytest.raises(OSError, match="not open"):
+        await device.gate.tap().start()

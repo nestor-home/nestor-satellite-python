@@ -14,8 +14,8 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
-reads the gate (`start`, `close`, `read`), and a call reads it whole (`tap`). Woken while Nestor cannot be reached, the
-device says so itself (`unreachable`) and stays asleep.
+reads the gate once it is up (`read`, `close`), and a call reads it whole (`tap`). Woken while Nestor cannot be
+reached, the device says so itself (`unreachable`) and stays asleep.
 
 Ports here need nothing; `nestor_satellite.detectors` implements them (the `wake` extra).
 """
@@ -107,8 +107,8 @@ def _keep(heard: deque[_Heard], frame: _Heard) -> None:
 
 
 class WakeGate(AudioSource):
-    """The microphone as the audio connection reads it: silence asleep, the microphone awake. `start` and `close`
-    follow the audio connection; the state outlives it."""
+    """The microphone as the audio connection reads it: silence asleep, the microphone awake. Its first `read` and its
+    `close` follow the audio connection; the state outlives it."""
 
     def __init__(
         self,
@@ -175,9 +175,9 @@ class WakeGate(AudioSource):
             self._quiet()
             await self._microphone.close()
 
-    async def start(self) -> None:
-        """An audio connection reads the gate."""
-        self._connected = True
+    def linked(self) -> None:
+        """A new link: the core knows nothing yet of people speaking in the room (W6)."""
+        self._speaking, self._streak = False, 0
 
     async def close(self) -> None:
         """The audio connection ended: asleep (W4)."""
@@ -189,6 +189,7 @@ class WakeGate(AudioSource):
         return _Tap(self)
 
     async def read(self) -> bytes:
+        self._connected = True  # read once the audio connection is up, never while it is negotiated
         while self._state is Waking.AWAKE:
             while len(self._pending) > ONSET and self._pending[0].speech is False:
                 self._pending.popleft()  # behind real time: silence is skipped, down to what is not told yet (W3)
@@ -274,9 +275,10 @@ class WakeGate(AudioSource):
             self._streak = 0
             return
         self._streak += 1
-        if self._streak >= round((SPEECH_ON_S if speech else SPEECH_OFF_S) / FRAME_S):
-            self._speaking, self._streak = speech, 0
-            self._send(SPEECH_ACTIVITY, wire.speech_activity(speech))
+        if self._streak >= round((SPEECH_ON_S if speech else SPEECH_OFF_S) / FRAME_S) and self._send(
+            SPEECH_ACTIVITY, wire.speech_activity(speech)
+        ):
+            self._speaking, self._streak = speech, 0  # what the core was told
 
     def _quiet(self) -> None:
         """The microphone closed: nobody is heard speaking any more (W6)."""
@@ -294,11 +296,17 @@ class WakeGate(AudioSource):
             self._forget()
         else:
             self._pending.clear()
+            self._speaking, self._streak = (
+                False,
+                0,
+            )  # awake, the core hears the room itself: it forgets what it was told
         self._arrived.set()  # a read waiting for the microphone goes back to silence
         self._changed(state)
 
     def _joined(self, tap: "_Tap") -> None:
         """A call took the microphone: the voice stepped aside for it."""
+        if not self._hearing:
+            raise OSError("the microphone is not open")
         self.sleep()
         self._taps.add(tap)
 
