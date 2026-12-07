@@ -71,7 +71,7 @@ satellite = Satellite(
     vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
     body=MyBody(),  # MyBody.waking(state): asleep or awake, to show it
 )
-button.on_press = satellite.wake  # or satellite.cancel() to cut it off
+button.on_press = lambda: loop.call_soon_threadsafe(satellite.wake)  # from its thread; satellite.cancel cuts it off
 ```
 
 The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word

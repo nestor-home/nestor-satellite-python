@@ -73,6 +73,9 @@ class Late(WakeWord):
                 return Detection("Hey Jarvis", 0.98)
         return None
 
+    def reset(self) -> None:
+        self.since = None
+
 
 class Loud(VoiceActivity):
     def speech(self, pcm: bytes, sample_rate: int) -> bool:
@@ -245,7 +248,9 @@ async def test_a_microphone_that_fails_puts_it_to_sleep_and_is_opened_again(capl
     assert device.room.closed == 2, "released at the end of the satellite's life"
 
 
-async def test_a_call_hears_the_microphone_whole_and_nothing_wakes_it_meanwhile(device: Device) -> None:
+async def test_a_call_hears_the_microphone_whole_and_nothing_wakes_it_meanwhile(
+    device: Device, caplog: pytest.LogCaptureFixture
+) -> None:
     device.gate.wake()
     call = device.gate.tap()
     await call.start()
@@ -253,6 +258,7 @@ async def test_a_call_hears_the_microphone_whole_and_nothing_wakes_it_meanwhile(
     await device.room.say(WORD, *[1] * 12)
     assert [value(await call.read()) for _ in range(3)] == [WORD, 1, 1]
     assert not device.gate.wake()
+    assert "a call has the microphone" in caplog.text
     assert device.unreachable == 0, "busy in a call, not unreachable"
     await call.close()
     await device.room.say(WORD, *[1] * 12)
@@ -287,3 +293,45 @@ async def test_awake_it_says_nothing_of_the_room_the_core_hears_it() -> None:
         device.gate.wake()
         await device.room.say(*[4] * 20)
         assert [kind for _, kind, _ in device.sent] == ["observation.wake"]
+
+
+async def test_nothing_heard_before_a_call_carries_over_to_after_it(device: Device) -> None:
+    await device.room.say(WORD, 1, 1, 1, 1)  # its word, not yet detected
+    call = device.gate.tap()
+    await call.start()
+    await device.room.say(1, 1)
+    await call.close()
+    await device.room.say(*[1] * 8)
+    assert device.gate.state is Waking.ASLEEP
+    assert "observation.wake" not in [kind for _, kind, _ in device.sent]
+
+
+async def test_cut_off_by_a_person_the_cores_last_words_do_not_open_it_again(device: Device) -> None:
+    device.gate.wake()
+    device.gate.played(VOICE)
+    assert device.gate.cancel()
+    assert not listened(device), "the person cut it off: the core cannot reopen it (W5)"
+    device.gate.played(VOICE)
+    assert listened(device), "a new question can"
+
+
+async def test_a_microphone_that_opens_but_fails_at_once_is_retried_ever_later(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async with running() as device:
+        device.room.broken = True
+        for _ in range(3):
+            await device.room.say(1)
+            async with asyncio.timeout(1):
+                while device.room.opened <= device.room.closed:
+                    await asyncio.sleep(0.005)
+    assert "trying again in 0.04 s" in caplog.text, "the delay grows"
+
+
+async def test_when_the_microphone_closes_people_are_no_longer_heard_speaking() -> None:
+    async with running(vad=Loud()) as device:
+        await device.room.say(*[4] * 12)
+        device.room.broken = True
+        await device.room.say(4)
+        activity = [payload for capability, _, payload in device.sent if capability == SPEECH_ACTIVITY]
+        assert activity == [{"active": True}, {"active": False}]

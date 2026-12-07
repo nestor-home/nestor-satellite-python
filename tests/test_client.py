@@ -505,6 +505,25 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
     assert body.states == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
 
 
+async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sink = RecordingSink(16_000)
+    async with Core(voice=True).serving() as core:
+        uri = await core.enrollment([AUDIO_PLAYBACK])
+        device = linked(core, tmp_path, uri, source=Speaking(), sink=sink, display=Screen())
+        async with running(device):
+            await core.next_link()
+            async with asyncio.timeout(5):
+                while device.welcome is None:
+                    await asyncio.sleep(0.01)
+            assert not device.wake()
+            await asyncio.sleep(0.3)
+    assert "does not take this device's microphone" in caplog.text
+    assert "cannot be reached" not in caplog.text
+    assert not any(sink.played), "it says nothing aloud"
+
+
 def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(tmp_path: Path) -> None:
     with pytest.raises(CapabilityNotAllowed):
         satellite(tmp_path).wake()

@@ -24,7 +24,7 @@ src/nestor_satellite/
 ├── codes.py      enrollment codes (Crockford base32) and pairing URIs (nestor+http://…/?code=…)
 ├── pairing.py    Pairing: device code or enrollment code, Display / Voice ports, TokenStore (token and
 │                 refused code hashes, mode 600)
-├── speech.py     SpokenCode: the device code said from the recorded clips in voice/ (`voice` extra)
+├── speech.py     RecordedVoice: the device code and a few sentences said from the clips in voice/ (`voice` extra)
 ├── camera.py     Camera port, Frame, AvCamera (PyAV), OpenCvCamera, PiCamera (Picamera2), PatternCamera,
 │                 read_qr (ZXing-C++, the `qr` extra): enrollment.qr and video.capture
 ├── i18n.py       Messages: what people read and hear, from locales/<lang>/satellite.ftl (en, fr)

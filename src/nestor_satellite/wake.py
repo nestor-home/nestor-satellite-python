@@ -148,14 +148,15 @@ class WakeGate(AudioSource):
             try:
                 await self._microphone.start()
                 try:
-                    self._hearing, delay = True, backoff_s[0]
-                    self._forget()
-                    self._speaking, self._streak = False, 0
+                    self._hearing = True
+                    self.forget()
                     while True:
                         self._hear(await self._microphone.read())
+                        delay = backoff_s[0]  # it hears: a later failure starts over from the shortest delay
                 finally:
                     self._hearing = False
                     self.sleep()
+                    self._quiet()
                     await self._microphone.close()
             except Exception as error:
                 failure = str(error) or type(error).__name__
@@ -191,9 +192,10 @@ class WakeGate(AudioSource):
         return self.state is Waking.AWAKE or self._wake(wire.wake(WakeBy.MANUAL), [])
 
     def cancel(self) -> bool:
-        """A person cut it off while awake (W4): whether it was."""
+        """A person cut it off while awake (W4): whether it was. The core's last words no longer open it (W5)."""
         if self.state is not Waking.AWAKE:
             return False
+        self._played_at = None
         self._send(AUDIO_CAPTURE, wire.wake_cancelled())
         self._set(Waking.ASLEEP)
         return True
@@ -235,10 +237,14 @@ class WakeGate(AudioSource):
             self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:
-        if self.state is Waking.AWAKE or self.taps:
-            return False  # W4: its word again changes nothing; a call has the microphone
-        if not self.open or not self._send(AUDIO_CAPTURE, message):
-            self._forget()  # heard once: the word starts over
+        """Asleep, a trigger (W2)."""
+        if self.taps:
+            logger.warning("%s", self._messages("wake-in-call"))
+            return False
+        if not self._hearing:
+            return False  # the microphone failed: the log says so
+        if not self._connected or not self._send(AUDIO_CAPTURE, message):
+            self.forget()  # heard once: the word starts over
             if self._unreachable is not None:
                 self._unreachable()  # nobody to wake for: the device says so, and sleeps on
             return False
@@ -256,15 +262,21 @@ class WakeGate(AudioSource):
             self._speaking, self._streak = speech, 0
             self._send(SPEECH_ACTIVITY, wire.speech_activity(speech))
 
+    def _quiet(self) -> None:
+        """The microphone closed: nobody is heard speaking any more (W6)."""
+        if self._speaking:
+            self._send(SPEECH_ACTIVITY, wire.speech_activity(False))
+        self._speaking, self._streak = False, 0
+
     def _set(self, state: Waking) -> None:
         if state is self.state:
             return
         self.state = state
-        self._forget()
+        self.forget()
         self._arrived.set()  # a read waiting for the microphone goes back to silence
         self._changed(state)
 
-    def _forget(self) -> None:
+    def forget(self) -> None:
         """Nothing heard before carries over to what comes next: the ring, the backlog, the detectors' state."""
         self._ring.clear()
         self._pending.clear()
@@ -287,6 +299,7 @@ class _Tap(AudioSource):
 
     async def close(self) -> None:
         self._gate.taps.discard(self)
+        self._gate.forget()  # nothing heard before the call carries over to the next wake
 
     def offer(self, pcm: bytes) -> None:
         if self.heard.full():

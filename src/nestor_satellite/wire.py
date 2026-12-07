@@ -135,7 +135,10 @@ class ListenIntent:
 
 @dataclass(frozen=True, slots=True)
 class SleepIntent:
-    reason: SleepReason
+    """Back to sleep (W4), whatever the reason: one a newer core added, or none, is `None` and still puts it to
+    sleep."""
+
+    reason: SleepReason | None
 
 
 type WakeIntent = ListenIntent | SleepIntent
@@ -233,7 +236,8 @@ def parse(data: Any) -> Received:
             case "intent.listen":
                 message = ListenIntent()
             case "intent.sleep":
-                message = SleepIntent(SleepReason(payload["reason"]))
+                reason = payload.get("reason")
+                message = SleepIntent(SleepReason(reason) if reason in set(SleepReason) else None)
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

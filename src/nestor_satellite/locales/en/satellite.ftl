@@ -53,3 +53,5 @@ waking = { $state ->
    *[asleep] Asleep.
 }
 core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
+wake-not-allowed = Woken, but Nestor does not take this device's microphone: back to sleep.
+wake-in-call = Not woken: a call has the microphone.

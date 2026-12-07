@@ -90,9 +90,9 @@ class WebRtcAudio:
         sink: AudioSink | None,
         on_played: Callable[[bytes], None] | None = None,
     ) -> None:
-        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: the
-        microphone, opened for this connection only (silence without one: the core's turn taking
-        expects a stream); `sink`: where the core's voice is played (dropped without one)."""
+        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: what goes out,
+        started and closed with this connection (silence without one: the core's turn taking expects a stream);
+        `sink`: where the core's voice is played (dropped without one)."""
         microphone = source or SilenceSource()
         await microphone.start()  # a microphone that cannot open fails the offer before any connection
         peer = RTCPeerConnection(RTCConfiguration(iceServers=self._ice))

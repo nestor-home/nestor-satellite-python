@@ -142,7 +142,9 @@ class Satellite:
         from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake_word`, `vad`: what listens on the device, with a `source` (`pip install nestor-satellite[wake]` for
         `nestor_satellite.detectors`). `vad` also reports when people speak while it sleeps (`audio.speech_activity`)
-        and lets the stream catch up after the word.
+        and lets the stream catch up after the word: without it, what was heard since the word stays as latency.
+        `wake()` and `cancel()` are called on the event loop: from a button's thread, through
+        `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).
         Without either, a `sink` says it with the SDK's recorded voice.
         `camera`: films in the sessions a person opens and for still pictures (`video.capture`, needs
@@ -498,7 +500,15 @@ class Satellite:
             await asyncio.sleep(delay)
 
     def _unreachable(self) -> None:
-        """Woken while Nestor cannot be reached: the device says so with its recorded voice, unless it is speaking."""
+        """Woken with no audio to the core: linked to a core that does not take this microphone, it only logs it;
+        otherwise Nestor cannot be reached, and the device says so with its recorded voice, unless it is speaking."""
+        if (
+            self._outbox is not None
+            and self.welcome is not None
+            and not (self.welcome.voice and AUDIO_CAPTURE in self.welcome.capabilities)
+        ):
+            logger.warning("%s", self.messages("wake-not-allowed"))
+            return
         logger.warning("%s", self.messages("core-unreachable"))
         if self._recorded is not None and not self._recorded.speaking:
             self._recorded.say("core-unreachable-spoken")

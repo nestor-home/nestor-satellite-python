@@ -39,8 +39,6 @@ def test_an_expression_without_intensity_is_at_full_intensity() -> None:
         message("intent.media.open", {"session": "s-1", "video": "yes", "audio": False, "max_s": 60}),
         message("intent.media.open", {"session": "", "video": True, "audio": False, "max_s": 60}),
         message("intent.media.close", {}),
-        message("intent.sleep", {}),
-        message("intent.sleep", {"reason": "bored"}),
     ],
     ids=[
         "not an object",
@@ -57,8 +55,6 @@ def test_an_expression_without_intensity_is_at_full_intensity() -> None:
         "video not a boolean",
         "no session id",
         "closing no session",
-        "sleeping for no reason",
-        "an unknown reason",
     ],
 )
 def test_a_malformed_message_from_the_core_is_a_protocol_error(data: Any) -> None:
@@ -111,6 +107,11 @@ def test_the_core_asks_to_listen_and_to_sleep() -> None:
     assert wire.parse(message("intent.sleep", {"reason": "no_speech"})).message == wire.SleepIntent(
         SleepReason.NO_SPEECH
     )
+
+
+@pytest.mark.parametrize("payload", [{"reason": "bored"}, {}], ids=["a reason of a newer core", "no reason"])
+def test_the_core_puts_it_to_sleep_whatever_the_reason(payload: dict[str, str]) -> None:
+    assert wire.parse(message("intent.sleep", payload)).message == wire.SleepIntent(None)
 
 
 @pytest.mark.parametrize(
