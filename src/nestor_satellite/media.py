@@ -9,6 +9,7 @@ pictures they ask for. The rules of `nestor.satellite/1` are kept here, whatever
 - M4. The device only connects out to the core (`webrtc`): it listens on no port and has no stream address.
 
 During a call, the voice with the assistant steps aside: it stops before the call connects, and starts again after.
+One call at a time; one told to end lets the next in at once, which connects once it has closed.
 """
 
 import asyncio
@@ -76,7 +77,8 @@ class MediaSessions:
         self._voice, self._messages, self._on_media = voice, messages, on_media
         self._live: dict[str, asyncio.Task[None]] = {}  # by session id
         self._pictures: set[asyncio.Task[None]] = set()
-        self._calling = False
+        self._call: str | None = None  # the session that has the microphone and the speaker, until told to end
+        self._hanging_up: set[asyncio.Task[None]] = set()  # calls told to end, still closing
         self._shown = False  # what the indicator shows
 
     @property
@@ -91,6 +93,9 @@ class MediaSessions:
             case wire.MediaCloseIntent(session=session):
                 if task := self._live.get(session):
                     task.cancel()
+                    if session == self._call:
+                        self._call = None
+                        self._hanging_up.add(task)
             case wire.SnapshotIntent():
                 self._snapshot(intent_id)
 
@@ -105,12 +110,14 @@ class MediaSessions:
         if intent.session in self._live:
             return
         wanted = intent.video or intent.audio
-        if not wanted or (intent.video and not self._films) or (intent.audio and (not self._calls or self._calling)):
+        calling = self._call is not None  # a call told to end does not count: the next one waits for it to close
+        if not wanted or (intent.video and not self._films) or (intent.audio and (not self._calls or calling)):
             logger.warning("%s", self._messages("media-refused"))
             return
-        self._calling = self._calling or intent.audio
+        if intent.audio:
+            self._call = intent.session
         self._live[intent.session] = task = asyncio.create_task(self._carry(intent))
-        task.add_done_callback(lambda _: self._ended(intent))
+        task.add_done_callback(lambda done: self._ended(intent, done))
         self._indicate()
 
     async def _carry(self, intent: wire.MediaOpenIntent) -> None:
@@ -118,6 +125,8 @@ class MediaSessions:
         try:
             async with timer:
                 if intent.audio:
+                    if self._hanging_up:
+                        await asyncio.wait(set(self._hanging_up))
                     await self._voice.hold()
                 await self._connect(intent)
         except Exception as error:
@@ -126,11 +135,14 @@ class MediaSessions:
             else:
                 logger.warning("%s", self._messages("media-failed", error=str(error) or type(error).__name__))
 
-    def _ended(self, intent: wire.MediaOpenIntent) -> None:
+    def _ended(self, intent: wire.MediaOpenIntent, task: asyncio.Task[None]) -> None:
         del self._live[intent.session]
         if intent.audio:
-            self._calling = False
-            self._voice.start()
+            self._hanging_up.discard(task)
+            if self._call == intent.session:
+                self._call = None
+            if self._call is None:
+                self._voice.start()
         self._indicate()
 
     def _snapshot(self, intent_id: str) -> None:
