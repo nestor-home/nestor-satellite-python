@@ -1,0 +1,6 @@
+hey-jarvis-lights.wav ("Hey Jarvis, turn on the lights.") and garden.wav ("The weather is lovely in the garden
+today.") were recorded with Kokoro-82M v1.0 (https://huggingface.co/hexgrad/Kokoro-82M, Apache-2.0 weights), voice
+af_heart, run by kokoro-onnx 0.6.1 (MIT), as scripts/voice.py records the SDK's clips (16 kHz, mono, 16-bit).
+
+They are shared under the Creative Commons Attribution 4.0 International licence
+(https://creativecommons.org/licenses/by/4.0/). Attribution: "Voice: Kokoro-82M (hexgrad)."

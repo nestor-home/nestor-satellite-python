@@ -57,18 +57,20 @@ class SourceTrack(MediaStreamTrack):
         return frame
 
 
-async def play(track: MediaStreamTrack, sink: AudioSink, *, on_frame: Callable[[], None] | None = None) -> None:
-    """Feed an incoming WebRTC track to `sink`, resampled to its rate, until the track ends."""
+async def play(track: MediaStreamTrack, sink: AudioSink, *, on_played: Callable[[bytes], None] | None = None) -> None:
+    """Feed an incoming WebRTC track to `sink`, resampled to its rate, until the track ends; `on_played` sees each
+    chunk as it is played."""
     resampler = AudioResampler(format="s16", layout="mono", rate=sink.sample_rate)
     while True:
         try:
             frame = await track.recv()
         except MediaStreamError:
             return
-        if on_frame is not None:
-            on_frame()
         for mono in resampler.resample(frame):  # ty: ignore[invalid-argument-type]
-            await sink.write(bytes(mono.planes[0])[: mono.samples * 2])
+            pcm = bytes(mono.planes[0])[: mono.samples * 2]
+            if on_played is not None:
+                on_played(pcm)
+            await sink.write(pcm)
 
 
 class WebRtcAudio:
@@ -86,7 +88,7 @@ class WebRtcAudio:
         *,
         source: AudioSource | None,
         sink: AudioSink | None,
-        on_frame: Callable[[], None] | None = None,
+        on_played: Callable[[bytes], None] | None = None,
     ) -> None:
         """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: the
         microphone, opened for this connection only (silence without one: the core's turn taking
@@ -99,7 +101,7 @@ class WebRtcAudio:
 
         @peer.on("track")
         def incoming(track: MediaStreamTrack) -> None:
-            players.add(asyncio.ensure_future(play(track, sink or _Drain(), on_frame=on_frame)))
+            players.add(asyncio.ensure_future(play(track, sink or _Drain(), on_played=on_played)))
 
         @peer.on("connectionstatechange")
         def state() -> None:

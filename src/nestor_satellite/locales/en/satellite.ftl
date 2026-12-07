@@ -44,3 +44,11 @@ media-timed-out = The session reached its { $seconds } s limit: ended.
 text-not-sent = Not connected to Nestor: the text was not sent.
 text-not-allowed = Nestor did not allow typing on this device.
 text-too-long = Too long to send: { $max } characters at most.
+microphone-failed = The microphone stopped ({ $error }): asleep until the audio connects again.
+no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Give it a wake word (--wake-word) or press Enter to talk (--enter-to-talk).
+wake-refused = Not awake: the microphone is muted, or the audio with Nestor is not connected.
+waking = { $state ->
+    [awake] Listening.
+    [muted] Microphone muted.
+   *[asleep] Asleep.
+}

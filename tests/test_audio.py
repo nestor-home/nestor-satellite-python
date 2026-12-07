@@ -43,8 +43,8 @@ class Voice(MediaStreamTrack):
 
 async def test_the_cores_voice_is_played_as_mono_at_the_speakers_rate() -> None:
     sink, heard = RecordingSink(sample_rate=16000), []
-    await play(Voice(5), sink, on_frame=lambda: heard.append(1))
-    assert len(heard) == 5
+    await play(Voice(5), sink, on_played=heard.append)
+    assert b"".join(heard) == sink.played, "what is played is seen as it is"
     assert abs(len(sink.played) - 5 * 320 * 2) <= 2 * 320, "about 100 ms of 16 kHz mono"
 
 

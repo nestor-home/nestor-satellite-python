@@ -12,8 +12,8 @@ writing needs neither.
 (pairing options, the command, conformance).
 
 ```bash
-pip install 'nestor-satellite[voice,sounddevice]'
-NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon
+pip install 'nestor-satellite[voice,sounddevice,wake]'
+NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon --wake-word hey_jarvis
 
 pip install nestor-satellite      # in writing only: type on stdin, read the answers
 nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
@@ -54,6 +54,29 @@ asyncio.run(satellite.run())  # pairs the first time, then stays connected and r
 
 The text and audio capabilities follow from what the satellite is given; the manifest declares the
 others (body, sensors).
+
+The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something wakes it: its word,
+heard on the device (`pip install 'nestor-satellite[wake]'`), or a person through its program (a button, a touch).
+Nestor puts it back to sleep once it has answered, and may keep listening right after a question it asked aloud. A
+device with no trigger never sends its microphone otherwise.
+
+```python
+from nestor_satellite.detectors import MicroWakeWord, SileroVad
+
+satellite = Satellite(
+    ...,
+    source=Microphone(),
+    wake_word=MicroWakeWord("hey_jarvis"),  # or the path to a microWakeWord JSON file; threshold=…
+    vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
+    body=MyBody(),  # MyBody.waking(state): asleep, awake or muted, to show it
+)
+button.on_press = satellite.wake  # or satellite.cancel() to cut it off
+switch.on_mute = satellite.mute  # wins over everything until satellite.unmute()
+```
+
+The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word
+model: an empty line wakes it, another cuts it off. The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
+come with the extra. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
 A camera (`pip install 'nestor-satellite[video]'`) is filmed only in a session a person opens in
 Nestor, and a microphone with a speaker also takes calls. The SDK keeps the rules itself: it connects

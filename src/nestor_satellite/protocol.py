@@ -61,6 +61,20 @@ class UpdateState(StrEnum):
     FAILED = "failed"  # that version did not install or did not start: it runs the one it ran
 
 
+class WakeBy(StrEnum):
+    """What woke the device (`observation.wake`)."""
+
+    WORD = "word"  # its wake word, heard on the device
+    MANUAL = "manual"  # a button, a touch, its program
+
+
+class SleepReason(StrEnum):
+    """Why the core puts the device to sleep (`intent.sleep`)."""
+
+    ANSWERED = "answered"  # the answer was played and asks nothing back
+    NO_SPEECH = "no_speech"  # nobody spoke after the wake: a false wake
+
+
 class PairingMethod(StrEnum):
     """How a person can pair a device. The device declares those it supports; the person picks one."""
 

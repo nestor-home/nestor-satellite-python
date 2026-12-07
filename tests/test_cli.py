@@ -12,15 +12,18 @@ from nestor_satellite import (
     AUDIO_PLAYBACK,
     PAIRING_CODE,
     PAIRING_URI,
+    SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
     CapabilityNotAllowed,
     PairingFailed,
     PairingMethod,
     Satellite,
+    Waking,
     cli,
     wire,
 )
+from nestor_satellite.i18n import Messages
 
 
 @pytest.fixture(autouse=True)
@@ -177,3 +180,74 @@ def test_a_managed_command_can_be_updated_from_nestor(tmp_path: Path) -> None:
     assert "device.update" in managed.manifest.names
     assert managed.manifest.to_json()["software"]["name"] == "nestor-satellite"
     assert "device.update" not in cli.build(cli.parse([*common, "--text", "--no-voice"])).manifest.names
+
+
+def test_a_wake_word_brings_its_detectors_and_says_people_speak(tmp_path: Path) -> None:
+    common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t")]
+    listening = cli.build(cli.parse([*common, "--wake-word", "hey_jarvis", "--wake-threshold", "0.9"]))
+    assert SPEECH_ACTIVITY in listening.manifest.names
+    with pytest.raises(ValueError, match="need the voice"):
+        cli.build(cli.parse([*common, "--no-voice", "--text", "--enter-to-talk"]))
+
+
+def test_a_satellite_nothing_wakes_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def run(self: Satellite) -> None:
+        return None
+
+    monkeypatch.setattr(Satellite, "run", run)
+    common = ["run", "--core", "http://h:8471", "--room", "salon", "--lang", "en", "--token-file", str(tmp_path / "t")]
+    cli.main(common)
+    assert "only right after a question" in caplog.text
+    caplog.clear()
+    cli.main([*common, "--enter-to-talk"])
+    assert "only right after a question" not in caplog.text
+
+
+async def test_enter_wakes_the_satellite_and_cuts_it_off_typed_text_still_goes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(cli.sys, "stdin", Lines("", "Bonjour", "", "", "fin"))
+    args = cli.parse(["run", "--core", "http://n:8471", "--room", "bureau", "--token-file", str(tmp_path / "t"),
+                      "--text", "--enter-to-talk"])  # fmt: skip
+    done: list[str] = []
+    state = {"audio": False, "awake": False}  # the first wake finds no audio yet
+
+    def wake(self: Satellite) -> bool:
+        done.append("wake")
+        state["awake"], state["audio"] = state["audio"], True
+        return state["awake"]
+
+    def cancel(self: Satellite) -> bool:
+        done.append("cancel")
+        was, state["awake"] = state["awake"], False
+        return was
+
+    def send_text(self: Satellite, text: str) -> bool:
+        done.append(text)
+        return True
+
+    async def run(self: Satellite) -> None:
+        while done[-1:] != ["fin"]:
+            await asyncio.sleep(0.01)
+
+    for name, method in (("wake", wake), ("cancel", cancel), ("send_text", send_text), ("run", run)):
+        monkeypatch.setattr(Satellite, name, method)
+    await cli.serve(cli.build(args), typing=True, talking=True)
+    assert done == ["cancel", "wake", "Bonjour", "cancel", "wake", "cancel", "fin"]
+    assert "Not awake: the microphone is muted" in caplog.text
+
+
+def test_a_wake_word_without_the_wake_extra_says_which_extra_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pymicro_wakeword", None)
+    monkeypatch.delitem(sys.modules, "nestor_satellite.detectors", raising=False)
+    with pytest.raises(RuntimeError, match=r"nestor-satellite\[wake\]"):
+        cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon", "--wake-word", "hey_jarvis"]))
+
+
+def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -> None:
+    shown = cli.Shown(Messages("fr"))
+    for state in Waking:
+        shown.waking(state)
+    assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute.", "Micro coupé."]

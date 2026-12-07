@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, wire
+from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, SleepReason, WakeBy, wire
 
 
 def message(kind: str, payload: Any) -> dict[str, Any]:
@@ -39,6 +39,8 @@ def test_an_expression_without_intensity_is_at_full_intensity() -> None:
         message("intent.media.open", {"session": "s-1", "video": "yes", "audio": False, "max_s": 60}),
         message("intent.media.open", {"session": "", "video": True, "audio": False, "max_s": 60}),
         message("intent.media.close", {}),
+        message("intent.sleep", {}),
+        message("intent.sleep", {"reason": "bored"}),
     ],
     ids=[
         "not an object",
@@ -55,6 +57,8 @@ def test_an_expression_without_intensity_is_at_full_intensity() -> None:
         "video not a boolean",
         "no session id",
         "closing no session",
+        "sleeping for no reason",
+        "an unknown reason",
     ],
 )
 def test_a_malformed_message_from_the_core_is_a_protocol_error(data: Any) -> None:
@@ -100,3 +104,21 @@ def test_typed_text_out_of_bounds_is_refused_before_it_is_sent(text: Any) -> Non
 def test_a_manifest_that_the_core_would_refuse_cannot_be_built(build: Any) -> None:
     with pytest.raises(ProtocolError):
         build()
+
+
+def test_the_core_asks_to_listen_and_to_sleep() -> None:
+    assert wire.parse(message("intent.listen", {})).message == wire.ListenIntent()
+    assert wire.parse(message("intent.sleep", {"reason": "no_speech"})).message == wire.SleepIntent(
+        SleepReason.NO_SPEECH
+    )
+
+
+@pytest.mark.parametrize(
+    ("by", "word", "score"),
+    [(WakeBy.MANUAL, "Hey Jarvis", 0.9), (WakeBy.WORD, None, None), (WakeBy.WORD, "Hey Jarvis", None),
+     (WakeBy.WORD, "", 0.9), (WakeBy.WORD, "x" * 65, 0.9), (WakeBy.WORD, "Hey Jarvis", 1.2)],
+    ids=["a word with a manual wake", "no word", "no score", "an empty word", "a word too long", "a score above 1"],
+)  # fmt: skip
+def test_a_wake_off_contract_is_refused_before_it_is_sent(by: WakeBy, word: Any, score: Any) -> None:
+    with pytest.raises(ProtocolError):
+        wire.wake(by, word, score)

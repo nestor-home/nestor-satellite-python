@@ -5,6 +5,7 @@ Calls come from the network loop and must return at once: keep the state, animat
 """
 
 from nestor_satellite.protocol import Behavior, Expression
+from nestor_satellite.wake import Waking
 
 
 class Body:
@@ -27,3 +28,7 @@ class Body:
 
     def connected(self, up: bool) -> None:
         """The link to the core came up (welcomed) or went down."""
+
+    def waking(self, state: Waking) -> None:
+        """The microphone fell asleep (only silence goes out), woke (it goes to the core: show that it listens) or
+        was muted."""
