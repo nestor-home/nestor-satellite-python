@@ -21,6 +21,7 @@ from nestor_satellite import (
     Satellite,
     Waking,
     cli,
+    pypi,
     wire,
 )
 from nestor_satellite.i18n import Messages
@@ -180,6 +181,33 @@ def test_a_managed_command_can_be_updated_from_nestor(tmp_path: Path) -> None:
     assert "device.update" in managed.manifest.names
     assert managed.manifest.to_json()["software"]["name"] == "nestor-satellite"
     assert "device.update" not in cli.build(cli.parse([*common, "--text", "--no-voice"])).manifest.names
+
+
+@pytest.mark.parametrize(
+    ("flags", "extras"),
+    [
+        (["--text", "--no-voice"], ""),
+        ([], "[sounddevice,voice]"),
+        (["--wake-word", "hey_jarvis"], "[sounddevice,voice,wake]"),
+    ],
+    ids=["in writing", "aloud", "with a wake word"],
+)
+async def test_an_update_from_nestor_keeps_what_the_command_runs_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], extras: str
+) -> None:
+    installed: list[str] = []
+
+    async def pip(command: list[str], timeout_s: float) -> bool:
+        installed.append(command[-1])
+        return True
+
+    monkeypatch.setattr(pypi, "_run", pip)
+    monkeypatch.setattr(pypi.shutil, "which", lambda _: None)
+    common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t"), "--managed"]
+    updates = cli.build(cli.parse([*common, *flags])).updates
+    assert updates is not None
+    await updates.updater.install("99.0.0")
+    assert installed[0] == f"nestor-satellite{extras}==99.0.0"
 
 
 def test_a_wake_word_brings_its_detectors_and_says_people_speak(tmp_path: Path) -> None:

@@ -110,9 +110,13 @@ def build(args: argparse.Namespace) -> Satellite:
     if args.managed:
         from nestor_satellite.pypi import PypiUpdater
 
-        extras = ",".join(["voice", "sounddevice"] * args.voice + ["wake"] * bool(args.wake_word))
-        options["updater"] = PypiUpdater(f"nestor-satellite[{extras}]" if extras else "nestor-satellite",
-                                         module="nestor_satellite")  # fmt: skip
+        extras = []
+        if args.voice:
+            extras += ["voice", "sounddevice"]
+        if args.wake_word:
+            extras.append("wake")
+        package = f"nestor-satellite[{','.join(extras)}]" if extras else "nestor-satellite"
+        options["updater"] = PypiUpdater(package, module="nestor_satellite")
     tokens = TokenStore(args.token_file or f"~/.config/nestor-satellite/{args.id}.json")
     return Satellite(
         args.core,
@@ -130,10 +134,10 @@ class Shown(Body):
     """In a terminal: says when the microphone wakes or sleeps."""
 
     def __init__(self, messages: Messages) -> None:
-        self.messages = messages
+        self._messages = messages
 
     def waking(self, state: Waking) -> None:
-        print(self.messages("waking", state=state.value), file=sys.stderr, flush=True)
+        print(self._messages("waking", state=state.value), file=sys.stderr, flush=True)
 
 
 def _print(text: str, final: bool) -> None:
@@ -141,8 +145,7 @@ def _print(text: str, final: bool) -> None:
 
 
 async def serve(satellite: Satellite, *, typing: bool, talking: bool = False) -> None:
-    """Run the satellite; with `typing`, send each line of stdin as typed text; with `talking`, an empty line (any line
-    without `typing`) wakes it or cuts it off."""
+    """Run the satellite, following stdin (`follow_stdin`) when `typing` or `talking`."""
     if not typing and not talking:
         return await satellite.run()
     reading = asyncio.create_task(follow_stdin(satellite, typing=typing, talking=talking))

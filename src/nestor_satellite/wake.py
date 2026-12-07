@@ -27,7 +27,7 @@ import math
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -118,23 +118,27 @@ class WakeGate(AudioSource):
         send: Send,
         changed: Changed,
         messages: Messages,
-        unreachable: Unreachable | None = None,
+        unreachable: Unreachable,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.sample_rate = microphone.sample_rate
         self._microphone, self._word, self._vad = microphone, word, vad
         self._send, self._changed, self._messages, self._clock = send, changed, messages, clock
         self._unreachable = unreachable
-        self.state = Waking.ASLEEP
+        self._state = Waking.ASLEEP
         lookback = math.ceil(word.delay_s / FRAME_S) if word is not None else 0
         self._ring: deque[_Heard] = deque(maxlen=lookback)  # what was heard since a word may have ended (W1)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read
         self._connected = False  # an audio connection reads the gate
-        self.taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
+        self._taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
         self._played_at: float | None = None
         self._speaking, self._streak = False, 0  # W6: what was said of the room, and for how long it differs
+
+    @property
+    def state(self) -> Waking:
+        return self._state
 
     @property
     def open(self) -> bool:
@@ -147,23 +151,28 @@ class WakeGate(AudioSource):
         delay = backoff_s[0]
         while True:
             try:
-                await self._microphone.start()
-                try:
-                    self._hearing = True
-                    self.forget()
-                    while True:
-                        self._hear(await self._microphone.read())
-                        delay = backoff_s[0]  # it hears: a later failure starts over from the shortest delay
-                finally:
-                    self._hearing = False
-                    self.sleep()
-                    self._quiet()
-                    await self._microphone.close()
+                async for _ in self._listen():
+                    delay = backoff_s[0]  # it hears: a later failure starts over from the shortest delay
             except Exception as error:
                 failure = str(error) or type(error).__name__
                 logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=delay))
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, backoff_s[1])
+
+    async def _listen(self) -> AsyncIterator[None]:
+        """The microphone open, each frame heard; asleep and closed when it fails or the satellite ends."""
+        await self._microphone.start()
+        self._hearing = True
+        self._forget()
+        try:
+            while True:
+                self._hear(await self._microphone.read())
+                yield
+        finally:
+            self._hearing = False
+            self.sleep()
+            self._quiet()
+            await self._microphone.close()
 
     async def start(self) -> None:
         """An audio connection reads the gate."""
@@ -179,7 +188,7 @@ class WakeGate(AudioSource):
         return _Tap(self)
 
     async def read(self) -> bytes:
-        while self.state is Waking.AWAKE:
+        while self._state is Waking.AWAKE:
             while len(self._pending) > ONSET and self._pending[0].speech is False:
                 self._pending.popleft()  # behind real time: silence is skipped, down to what is not told yet (W3)
             if self._pending:
@@ -190,11 +199,11 @@ class WakeGate(AudioSource):
 
     def wake(self) -> bool:
         """A manual action (W2): whether it is awake now."""
-        return self.state is Waking.AWAKE or self._wake(wire.wake(WakeBy.MANUAL), [])
+        return self._state is Waking.AWAKE or self._wake(wire.wake(WakeBy.MANUAL), [])
 
     def cancel(self) -> bool:
         """A person cut it off while awake (W4): whether it was. The core's last words no longer open it (W5)."""
-        if self.state is not Waking.AWAKE:
+        if self._state is not Waking.AWAKE:
             return False
         self._played_at = None
         self._send(AUDIO_CAPTURE, wire.wake_cancelled())
@@ -203,7 +212,7 @@ class WakeGate(AudioSource):
 
     def sleep(self) -> None:
         """`intent.sleep` (W4); already asleep, nothing changes."""
-        if self.state is Waking.AWAKE:
+        if self._state is Waking.AWAKE:
             self._set(Waking.ASLEEP)
 
     def handle(self, intent: wire.WakeIntent) -> None:
@@ -212,7 +221,7 @@ class WakeGate(AudioSource):
         if isinstance(intent, wire.SleepIntent):
             self.sleep()
         elif (
-            self.state is Waking.ASLEEP
+            self._state is Waking.ASLEEP
             and self.open
             and self._played_at is not None
             and self._clock() - self._played_at <= LISTEN_AFTER_S
@@ -227,13 +236,13 @@ class WakeGate(AudioSource):
             self._played_at = self._clock()
 
     def _hear(self, pcm: bytes) -> None:
-        for tap in self.taps:
+        for tap in self._taps:
             tap.offer(pcm)
-        if self.taps:
+        if self._taps:
             return  # in a call, the call has the microphone: nothing is listened to for waking
         speech = self._vad.speech(pcm, self.sample_rate) if self._vad is not None else None
         heard = _Heard(pcm, speech)
-        if self.state is Waking.AWAKE:
+        if self._state is Waking.AWAKE:
             _keep(self._pending, heard)
             self._arrived.set()
             return
@@ -245,15 +254,14 @@ class WakeGate(AudioSource):
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:
         """Asleep, a trigger (W2)."""
-        if self.taps:
+        if self._taps:
             logger.warning("%s", self._messages("wake-in-call"))
             return False
         if not self._hearing:
             return False  # the microphone failed: the log says so
         if not self._connected or not self._send(AUDIO_CAPTURE, message):
-            self.forget()  # heard once: the word starts over
-            if self._unreachable is not None:
-                self._unreachable()  # nobody to wake for: the device says so, and sleeps on
+            self._forget()  # heard once: the word starts over
+            self._unreachable()  # nobody to wake for: the device says so, and sleeps on
             return False
         self._set(Waking.AWAKE)
         self._pending.extend(backlog)
@@ -276,14 +284,24 @@ class WakeGate(AudioSource):
         self._speaking, self._streak = False, 0
 
     def _set(self, state: Waking) -> None:
-        if state is self.state:
+        if state is self._state:
             return
-        self.state = state
-        self.forget()
+        self._state = state
+        self._forget()
         self._arrived.set()  # a read waiting for the microphone goes back to silence
         self._changed(state)
 
-    def forget(self) -> None:
+    def _joined(self, tap: "_Tap") -> None:
+        """A call took the microphone: the voice stepped aside for it."""
+        self.sleep()
+        self._taps.add(tap)
+
+    def _left(self, tap: "_Tap") -> None:
+        """A call ended: nothing heard before it carries over to the next wake."""
+        self._taps.discard(tap)
+        self._forget()
+
+    def _forget(self) -> None:
         """Nothing heard before carries over to what comes next: the ring, the backlog, the detectors' state."""
         self._ring.clear()
         self._pending.clear()
@@ -298,20 +316,18 @@ class _Tap(AudioSource):
     def __init__(self, gate: WakeGate) -> None:
         self.sample_rate = gate.sample_rate
         self._gate = gate
-        self.heard: asyncio.Queue[bytes] = asyncio.Queue(maxsize=round(BACKLOG_S / FRAME_S))
+        self._heard: asyncio.Queue[bytes] = asyncio.Queue(maxsize=round(BACKLOG_S / FRAME_S))
 
     async def start(self) -> None:
-        self._gate.sleep()  # the voice stepped aside for the call
-        self._gate.taps.add(self)
+        self._gate._joined(self)
 
     async def close(self) -> None:
-        self._gate.taps.discard(self)
-        self._gate.forget()  # nothing heard before the call carries over to the next wake
+        self._gate._left(self)
 
     def offer(self, pcm: bytes) -> None:
-        if self.heard.full():
-            self.heard.get_nowait()  # nobody reads: keep the freshest
-        self.heard.put_nowait(pcm)
+        if self._heard.full():
+            self._heard.get_nowait()  # nobody reads: keep the freshest
+        self._heard.put_nowait(pcm)
 
     async def read(self) -> bytes:
-        return await self.heard.get()
+        return await self._heard.get()

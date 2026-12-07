@@ -97,7 +97,8 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     clip, sent, woke = Clip(frames), [], []
     gate = WakeGate(clip, word=MicroWakeWord(), vad=SileroVad(),
                     send=lambda _capability, message: sent.append(message["type"]) or True,
-                    changed=lambda _state: woke.append(clip.said), messages=Messages("en"))  # fmt: skip
+                    changed=lambda _state: woke.append(clip.said), messages=Messages("en"),
+                    unreachable=lambda: None)  # fmt: skip
     hearing = asyncio.create_task(gate.run())
     await gate.start()
     async with asyncio.timeout(30):  # a guard, not a measure: the first inferences are slow on a busy machine

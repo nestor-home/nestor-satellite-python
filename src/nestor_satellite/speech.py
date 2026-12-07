@@ -116,7 +116,7 @@ class RecordedVoice:
             self._task = None
 
     async def finished(self) -> None:
-        """Wait until the code has been said (or cut)."""
+        """Wait until it has been said (or cut)."""
         if self._task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(self._task)

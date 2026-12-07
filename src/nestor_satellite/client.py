@@ -17,7 +17,7 @@ a `source` `audio.capture` and a `sink` `audio.playback`, a `vad` `audio.speech_
 `device.update`, a `camera` `video.capture` and `on_media` `media.indicator`. Audio travels over WebRTC
 (`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio allowed by a core that
 talks (`welcome.voice`). The microphone goes out only while the device is awake, from its `wake_word` or `wake()` to
-the core's `intent.sleep` (`wake`); otherwise silence. Sessions a
+the core's `intent.sleep` (`nestor_satellite.wake`); otherwise silence. Sessions a
 person opens to watch or call through the device, and still pictures, are in `media`; updates of the device's
 software in `update`.
 """
@@ -181,7 +181,7 @@ class Satellite:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
             self._media = _webrtc_media(ice_servers)
-        self._recorded: RecordedVoice | None = _recorded(sink, self.messages) if sink is not None else None
+        self._recorded: RecordedVoice | None = _recorded_voice(sink, self.messages) if sink is not None else None
         speech = self._recorded if display is None and voice is None else None
         wired = [
             name
@@ -199,7 +199,7 @@ class Satellite:
         )
         self.body = body or Body()
         self._text_display = text_display
-        self._source, self._sink = source, sink
+        self._sink = sink
         self._gate = (
             WakeGate(source, word=wake_word, vad=vad, send=self._offer, changed=self.body.waking,
                      messages=self.messages, unreachable=self._unreachable)
@@ -461,7 +461,7 @@ class Satellite:
         return MediaSessions(
             allowed,
             films=feed is not None,
-            calls=self._source is not None and self._sink is not None,
+            calls=self._gate is not None and self._sink is not None,
             connect=connect,
             still=feed.still if feed is not None else None,
             reply=outbox.put_nowait,
@@ -560,7 +560,7 @@ def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
     return WebRtcMedia(ice_servers)
 
 
-def _recorded(sink: AudioSink, messages: Messages) -> "RecordedVoice":
+def _recorded_voice(sink: AudioSink, messages: Messages) -> "RecordedVoice":
     from nestor_satellite.speech import RecordedVoice  # the voice extra is there: audio needs it
 
     return RecordedVoice(sink, messages)

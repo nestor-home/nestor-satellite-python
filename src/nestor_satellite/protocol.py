@@ -69,13 +69,6 @@ class WakeBy(StrEnum):
     LISTEN = "listen"  # the core's `intent.listen`, accepted right after its voice played (W5)
 
 
-class SleepReason(StrEnum):
-    """Why the core puts the device to sleep (`intent.sleep`)."""
-
-    ANSWERED = "answered"  # the answer was played and asks nothing back
-    NO_SPEECH = "no_speech"  # nobody spoke after the wake: a false wake
-
-
 class PairingMethod(StrEnum):
     """How a person can pair a device. The device declares those it supports; the person picks one."""
 

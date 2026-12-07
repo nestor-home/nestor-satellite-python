@@ -13,15 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nestor_satellite.protocol import (
-    Behavior,
-    Expression,
-    Manifest,
-    ProtocolError,
-    SleepReason,
-    UpdateState,
-    WakeBy,
-)
+from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState, WakeBy
 
 TYPED_MAX = 4000  # characters a person types in one go (`input.text`)
 SHOWN_MAX = 16000  # characters of one message of the assistant (`intent.text`)
@@ -136,10 +128,7 @@ class ListenIntent:
 
 @dataclass(frozen=True, slots=True)
 class SleepIntent:
-    """Back to sleep (W4), whatever the reason: one a newer core added, or none, is `None` and still puts it to
-    sleep."""
-
-    reason: SleepReason | None
+    """Back to sleep (W4), whatever the reason the core gives: the device has nothing to do with it."""
 
 
 type WakeIntent = ListenIntent | SleepIntent
@@ -237,8 +226,7 @@ def parse(data: Any) -> Received:
             case "intent.listen":
                 message = ListenIntent()
             case "intent.sleep":
-                reason = payload.get("reason")
-                message = SleepIntent(SleepReason(reason) if reason in set(SleepReason) else None)
+                message = SleepIntent()
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

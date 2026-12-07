@@ -65,13 +65,17 @@ tests/            behaviour tests, including the server's black-box conformance 
    refused enrollment code is never sent again, `429` waits `Retry-After`. Pairing methods are
    derived from the outputs and inputs a driver gives, never declared by hand.
 7. **The voice clips are owned here.** `voice/` is recorded by `uv run --with kokoro-onnx==0.6.1 python
-   scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record again, measure with
-   `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
+   scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record
+   again, measure with `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
    licence allows redistribution, written in `voice/LICENSE`.
 8. **Voice is an extra.** The base package (pairing, link, text, intents, observations) never imports
    aiortc or PyAV (tested): `webrtc.py`, `video.py` and `speech.py` are imported only when a source,
    a sink or a camera is given. Text, audio and video capabilities follow from what the satellite is
    given, never declared by hand.
+9. **A method is declared only when the SDK carries it out**: `enrollment.qr` only with a `camera`
+   the SDK reads QR codes from, `device_code.speech` only with a voice or a speaker.
+10. **Every sentence for people goes through the catalogues** (`locales/en`, `locales/fr`, same
+   messages and variables, short, no em-dash). The core's English `detail` is never shown, only logged.
 11. **Media sessions keep M1 to M4 in the SDK** (`media.py`): a connection only for an
    `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
    link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
@@ -79,10 +83,6 @@ tests/            behaviour tests, including the server's black-box conformance 
    until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right after the core's
    voice. There is no continuous microphone, and a driver cannot bypass the gate. Engines of the `wake`
    extra have permissive licences only (never a non-commercial model, e.g. openWakeWord's).
-9. **A method is declared only when the SDK carries it out**: `enrollment.qr` only with a `camera`
-   the SDK reads QR codes from, `device_code.speech` only with a voice or a speaker.
-10. **Every sentence for people goes through the catalogues** (`locales/en`, `locales/fr`, same
-   messages and variables, short, no em-dash). The core's English `detail` is never shown, only logged.
 
 ## Code conventions
 

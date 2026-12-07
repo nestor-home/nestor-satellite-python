@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, SleepReason, WakeBy, wire
+from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, WakeBy, wire
 
 
 def message(kind: str, payload: Any) -> dict[str, Any]:
@@ -102,16 +102,17 @@ def test_a_manifest_that_the_core_would_refuse_cannot_be_built(build: Any) -> No
         build()
 
 
-def test_the_core_asks_to_listen_and_to_sleep() -> None:
+def test_the_core_asks_to_listen() -> None:
     assert wire.parse(message("intent.listen", {})).message == wire.ListenIntent()
-    assert wire.parse(message("intent.sleep", {"reason": "no_speech"})).message == wire.SleepIntent(
-        SleepReason.NO_SPEECH
-    )
 
 
-@pytest.mark.parametrize("payload", [{"reason": "bored"}, {}], ids=["a reason of a newer core", "no reason"])
+@pytest.mark.parametrize(
+    "payload",
+    [{"reason": "no_speech"}, {"reason": "bored"}, {}],
+    ids=["a known reason", "a reason of a newer core", "no reason"],
+)
 def test_the_core_puts_it_to_sleep_whatever_the_reason(payload: dict[str, str]) -> None:
-    assert wire.parse(message("intent.sleep", payload)).message == wire.SleepIntent(None)
+    assert wire.parse(message("intent.sleep", payload)).message == wire.SleepIntent()
 
 
 @pytest.mark.parametrize(

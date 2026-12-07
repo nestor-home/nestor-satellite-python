@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from nestor_satellite import AUDIO_CAPTURE, SPEECH_ACTIVITY, AudioSource, SleepReason, wire
+from nestor_satellite import AUDIO_CAPTURE, SPEECH_ACTIVITY, AudioSource, wire
 from nestor_satellite.i18n import Messages
 from nestor_satellite.wake import Detection, VoiceActivity, WakeGate, WakeWord, Waking
 
@@ -56,9 +56,9 @@ class Room(AudioSource):
 
 
 class Late(WakeWord):
-    """Hears its word ten frames after it ended, as a real detector does."""
+    """Hears its word ten frames after it ended, as a real detector does, within the twelve frames it may take."""
 
-    delay_s = 0.24  # twelve frames
+    delay_s = 0.24
 
     def __init__(self) -> None:
         self.since: int | None = None
@@ -203,7 +203,7 @@ async def test_awake_until_the_core_puts_it_to_sleep_and_its_word_again_changes_
     assert await device.read(3) == [WORD, 1, 2]
     waiting = asyncio.ensure_future(device.read(1))  # nothing new from the microphone yet
     await asyncio.sleep(0)
-    device.gate.handle(wire.SleepIntent(SleepReason.ANSWERED))
+    device.gate.handle(wire.SleepIntent())
     assert await waiting == [0], "a read waiting for the microphone goes back to silence"
     await device.room.say(3)
     assert await device.read(1) == [0]
@@ -211,7 +211,7 @@ async def test_awake_until_the_core_puts_it_to_sleep_and_its_word_again_changes_
 
 
 async def test_sleep_while_asleep_changes_nothing(device: Device) -> None:
-    device.gate.handle(wire.SleepIntent(SleepReason.NO_SPEECH))
+    device.gate.handle(wire.SleepIntent())
     assert (device.gate.state, device.shown, device.sent) == (Waking.ASLEEP, [], [])
 
 

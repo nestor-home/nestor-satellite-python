@@ -25,7 +25,6 @@ from nestor_satellite import (
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
-    AudioSource,
     Body,
     Camera,
     CapabilityNotAllowed,
@@ -46,7 +45,8 @@ from nestor_satellite import (
     wire,
 )
 
-from .core import Core, Session, tone
+from .core import Core, Session
+from .room import Hum
 
 DEVICE = Device("capteur-entree", "esp32", "entree")
 URI = "nestor+https://nestor.example.org/proxy/?code=K7QF-2M9X"
@@ -439,18 +439,6 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
 
 
-class Speaking(AudioSource):
-    """A microphone in a room where someone speaks all the time (a tone), in real time."""
-
-    def __init__(self) -> None:
-        self.at = 0
-
-    async def read(self) -> bytes:
-        await asyncio.sleep(0.02)
-        self.at += 960
-        return tone(self.at - 960)
-
-
 class WakingWatcher(Body):
     def __init__(self) -> None:
         self.states: list[Waking] = []
@@ -471,7 +459,7 @@ async def heard(session: Session, loud: bool, frames: int = 100) -> bool:
 async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores_sleep(tmp_path: Path) -> None:
     body = WakingWatcher()
     async with Core(voice=True).serving() as core:
-        device = linked(core, tmp_path, await core.enrollment(), source=Speaking(), sink=RecordingSink(),
+        device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
                         display=Screen(), body=body)  # fmt: skip
         async with running(device):
             link = await core.next_link()
@@ -511,7 +499,7 @@ async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim
     sink = RecordingSink(16_000)
     async with Core(voice=True).serving() as core:
         uri = await core.enrollment([AUDIO_PLAYBACK])
-        device = linked(core, tmp_path, uri, source=Speaking(), sink=sink, display=Screen())
+        device = linked(core, tmp_path, uri, source=Hum(), sink=sink, display=Screen())
         async with running(device):
             await core.next_link()
             async with asyncio.timeout(5):
