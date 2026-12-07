@@ -70,7 +70,8 @@ class WakeWord(ABC):
         """The next 20 ms of the microphone (16-bit mono PCM); the word if it just ended. Returns at once."""
 
     def reset(self) -> None:
-        """Forget what was heard: the device woke, fell asleep or opened its microphone again."""
+        """Forget what was heard: the device fell asleep, could not wake, opened its microphone again or got it back
+        from a call."""
         return None
 
 
@@ -284,10 +285,15 @@ class WakeGate(AudioSource):
         self._speaking, self._streak = False, 0
 
     def _set(self, state: Waking) -> None:
+        """Falling asleep, what was heard is forgotten; waking, the voice activity keeps what it heard: the words right
+        after the wake word are speech it has begun to hear, and a fresh one would tell them late."""
         if state is self._state:
             return
         self._state = state
-        self._forget()
+        if state is Waking.ASLEEP:
+            self._forget()
+        else:
+            self._pending.clear()
         self._arrived.set()  # a read waiting for the microphone goes back to silence
         self._changed(state)
 

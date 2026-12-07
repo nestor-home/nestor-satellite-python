@@ -82,6 +82,21 @@ class Loud(VoiceActivity):
         return value(pcm) != 0
 
 
+class Warming(VoiceActivity):
+    """Hears anything louder than silence, but only once it has heard eight frames since it was reset: a model fresh
+    in the middle of a sentence needs that much (Silero took up to 11 frames on a recorded one)."""
+
+    def __init__(self) -> None:
+        self.heard = 0
+
+    def speech(self, pcm: bytes, sample_rate: int) -> bool:
+        self.heard += 1
+        return self.heard > 8 and value(pcm) != 0
+
+    def reset(self) -> None:
+        self.heard = 0
+
+
 class Clock:
     def __init__(self) -> None:
         self.now = 1000.0
@@ -162,6 +177,12 @@ async def test_its_word_wakes_it_at_once_and_a_sentence_in_one_breath_loses_noth
     for _ in range(7):  # in real time, one frame said, one frame sent
         await device.room.say(0)
         assert await device.read(1) == [0], "back to real time: nothing more is skipped"
+
+
+async def test_a_command_said_without_a_breath_after_its_word_loses_nothing() -> None:
+    async with running(word=Late(), vad=Warming()) as device:
+        await device.room.say(*[0] * 10, 3, WORD, *range(11, 31))  # "hey jarvis turn on the lights", in one go
+        assert await device.read(22) == [3, WORD, *range(11, 31)], "the voice activity still hears the sentence"
 
 
 async def test_a_manual_wake_sends_what_follows_never_what_came_before(device: Device) -> None:
