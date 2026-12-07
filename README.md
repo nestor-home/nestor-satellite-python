@@ -69,10 +69,9 @@ satellite = Satellite(
     source=Microphone(),
     wake_word=MicroWakeWord("hey_jarvis"),  # or the path to a microWakeWord JSON file; threshold=…
     vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
-    body=MyBody(),  # MyBody.waking(state): asleep, awake or muted, to show it
+    body=MyBody(),  # MyBody.waking(state): asleep or awake, to show it
 )
 button.on_press = satellite.wake  # or satellite.cancel() to cut it off
-switch.on_mute = satellite.mute  # wins over everything until satellite.unmute()
 ```
 
 The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word

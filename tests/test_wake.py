@@ -1,4 +1,4 @@
-"""Waking, rules W1 to W7 of `nestor.satellite/1`, held by the gate between the microphone and the audio connection:
+"""Waking, rules W1 to W6 of `nestor.satellite/1`, held by the gate between the microphone and the audio connection:
 a room that says numbered frames (a frame of value 0 is silence), a word heard late, a voice activity that hears
 anything louder than silence, and the messages the gate sends."""
 
@@ -179,10 +179,6 @@ async def test_woken_while_nestor_cannot_be_reached_it_says_so_and_sleeps_on(lin
         await device.room.say(WORD, *[1] * 12)  # its word, then the room goes on
         assert (device.unreachable, device.gate.state, device.shown, device.sent) == (2, Waking.ASLEEP, [], [])
         assert await device.read(1) == [0]
-        device.gate.mute()
-        await device.room.say(WORD, *[1] * 12)
-        assert not device.gate.wake()
-        assert device.unreachable == 2, "muted: nothing to say"
 
 
 async def test_a_device_with_no_trigger_sends_its_microphone_only_right_after_the_cores_question() -> None:
@@ -276,27 +272,6 @@ async def test_the_core_opens_listening_only_right_after_its_voice_was_played(de
     assert "observation.wake" not in [kind for _, kind, _ in device.sent], "the core asked: nothing to tell it"
     await device.room.say(8)
     assert await device.read(1) == [8]
-
-
-async def test_a_muted_microphone_wins_over_everything(device: Device) -> None:
-    device.gate.wake()
-    device.gate.played(VOICE)
-    device.gate.mute()
-    assert device.sent[-1] == (AUDIO_CAPTURE, "observation.wake.cancelled", {}), "awake, it was cut off"
-    await device.room.say(WORD, 1, 2, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5)
-    assert not device.gate.wake()
-    assert not listened(device)
-    assert await device.read(2) == [0, 0]
-    await device.gate.close()
-    await device.gate.start()
-    assert not device.gate.wake(), "muted until a person unmutes it, the audio connection lost or not"
-    device.gate.mute()
-    device.gate.unmute()
-    device.gate.unmute()
-    assert device.gate.wake()
-    assert device.shown == [Waking.AWAKE, Waking.MUTED, Waking.ASLEEP, Waking.AWAKE]
-    kinds = [kind for _, kind, _ in device.sent]
-    assert "observation.speech.activity" not in kinds, "a muted microphone is not even listened to"
 
 
 async def test_asleep_it_says_when_people_speak_once_it_lasts(device: Device) -> None:

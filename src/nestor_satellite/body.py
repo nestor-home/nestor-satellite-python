@@ -30,5 +30,4 @@ class Body:
         """The link to the core came up (welcomed) or went down."""
 
     def waking(self, state: Waking) -> None:
-        """The microphone fell asleep (only silence goes out), woke (it goes to the core: show that it listens) or
-        was muted."""
+        """The microphone fell asleep (only silence goes out) or woke (it goes to the core: show that it listens)."""

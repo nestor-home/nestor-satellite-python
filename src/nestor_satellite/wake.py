@@ -1,4 +1,4 @@
-"""Waking, rules W1 to W7 of `nestor.satellite/1`: the microphone goes to the core only between a trigger and the end
+"""Waking, rules W1 to W6 of `nestor.satellite/1`: the microphone goes to the core only between a trigger and the end
 the core decides, whatever the driver does. `WakeGate` stands between the microphone and the audio connection:
 
 - W1. Asleep, only silence goes out. The microphone still feeds the device's own detection (its `WakeWord`, its
@@ -10,8 +10,7 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the audio.
   Its word said again while awake changes nothing.
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s.
-- W6. Muted, nothing wakes it.
-- W7. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
+- W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
 reads the gate (`start`, `close`, `read`), and a call reads it whole (`tap`). Woken while Nestor cannot be reached, the
@@ -21,11 +20,11 @@ Ports here need nothing; `nestor_satellite.detectors` implements them (the `wake
 """
 
 import asyncio
+import itertools
 import logging
 import math
 import time
 from abc import ABC, abstractmethod
-from array import array
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -41,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 LISTEN_AFTER_S = 3.0  # W5: how recently the core's voice must have been played for `intent.listen` to open
 BACKLOG_S = 5.0  # awake, what waits for the audio connection at most (the oldest is dropped)
-SPEECH_ON_S = 0.2  # W7: speech this long before saying people speak
+SPEECH_ON_S = 0.2  # W6: speech this long before saying people speak
 SPEECH_OFF_S = 1.0  # and silence this long before saying they stopped
 ONSET = 5  # frames a voice activity may take to tell speech began (Silero: 3): never skipped before speech
 VOICED_PEAK = 256  # a frame of the core's voice louder than this (of 32767) is its voice, not silence
@@ -52,7 +51,6 @@ class Waking(StrEnum):
 
     ASLEEP = "asleep"  # only silence goes out; it listens for its word on the device
     AWAKE = "awake"  # the microphone goes to the core
-    MUTED = "muted"  # a person cut the microphone: nothing wakes it
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,14 +99,14 @@ class _Heard:
 def _keep(heard: deque[_Heard], frame: _Heard) -> None:
     """Add a frame; speech heard now began a little earlier than the voice activity could tell (its onset)."""
     if frame.speech:
-        for earlier in list(heard)[-ONSET:]:
+        for earlier in itertools.islice(reversed(heard), ONSET):
             earlier.speech = True
     heard.append(frame)
 
 
 class WakeGate(AudioSource):
     """The microphone as the audio connection reads it: silence asleep, the microphone awake. `start` and `close`
-    follow the audio connection; the state, muted included, outlives it."""
+    follow the audio connection; the state outlives it."""
 
     def __init__(
         self,
@@ -133,9 +131,9 @@ class WakeGate(AudioSource):
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read
         self._connected = False  # an audio connection reads the gate
-        self._taps: set[_Tap] = set()  # calls, which hear the microphone whole
+        self.taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
         self._played_at: float | None = None
-        self._speaking, self._streak = False, 0  # W7: what was said of the room, and for how long it differs
+        self._speaking, self._streak = False, 0  # W6: what was said of the room, and for how long it differs
 
     @property
     def open(self) -> bool:
@@ -200,47 +198,30 @@ class WakeGate(AudioSource):
         self._set(Waking.ASLEEP)
         return True
 
-    def mute(self) -> None:
-        """W6: nothing wakes it until `unmute`; awake, it is cut off."""
-        if self.state is Waking.AWAKE:
-            self._send(AUDIO_CAPTURE, wire.wake_cancelled())
-        self._set(Waking.MUTED)
-
-    def unmute(self) -> None:
-        if self.state is Waking.MUTED:
-            self._set(Waking.ASLEEP)
-
-    def asked(self) -> bool:
-        """`intent.listen` (W5): awake only if it is asleep and has just played the core's voice."""
-        recent = self._played_at is not None and self._clock() - self._played_at <= LISTEN_AFTER_S
-        if self.state is not Waking.ASLEEP or not self.open or not recent:
-            return False
-        self._set(Waking.AWAKE)
-        return True
-
     def sleep(self) -> None:
-        """`intent.sleep` (W4); already asleep or muted, nothing changes."""
+        """`intent.sleep` (W4); already asleep, nothing changes."""
         if self.state is Waking.AWAKE:
             self._set(Waking.ASLEEP)
 
     def handle(self, intent: wire.WakeIntent) -> None:
-        """An intent of the link: `intent.listen` or `intent.sleep`."""
-        if isinstance(intent, wire.ListenIntent):
-            self.asked()
-        else:
+        """An intent of the link: `intent.sleep`, or `intent.listen` (W5), which wakes it only if it just played the
+        core's voice."""
+        if isinstance(intent, wire.SleepIntent):
             self.sleep()
+        elif self.open and self._played_at is not None and self._clock() - self._played_at <= LISTEN_AFTER_S:
+            self._set(Waking.AWAKE)
 
     def played(self, pcm: bytes) -> None:
         """The core's audio, as it is played: `intent.listen` opens while its voice plays and up to 3 s after (W5)."""
-        samples = array("h", pcm)
+        samples = memoryview(pcm).cast("h")
         if samples and max(max(samples), -min(samples)) > VOICED_PEAK:
             self._played_at = self._clock()
 
     def _hear(self, pcm: bytes) -> None:
-        for tap in self._taps:
+        for tap in self.taps:
             tap.offer(pcm)
-        if self.state is Waking.MUTED or self._taps:
-            return  # W6: not even listened to; in a call, the call has the microphone
+        if self.taps:
+            return  # in a call, the call has the microphone: nothing is listened to for waking
         speech = self._vad.speech(pcm, self.sample_rate) if self._vad is not None else None
         heard = _Heard(pcm, speech)
         if self.state is Waking.AWAKE:
@@ -254,8 +235,8 @@ class WakeGate(AudioSource):
             self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:
-        if self.state is not Waking.ASLEEP or self._taps:
-            return False  # W2, W6; and a call has the microphone
+        if self.state is Waking.AWAKE or self.taps:
+            return False  # W4: its word again changes nothing; a call has the microphone
         if not self.open or not self._send(AUDIO_CAPTURE, message):
             self._forget()  # heard once: the word starts over
             if self._unreachable is not None:
@@ -266,7 +247,7 @@ class WakeGate(AudioSource):
         return True
 
     def _activity(self, speech: bool) -> None:
-        """W7: what the room does, said once it lasts."""
+        """W6: what the room does, said once it lasts."""
         if speech == self._speaking:
             self._streak = 0
             return
@@ -302,10 +283,10 @@ class _Tap(AudioSource):
 
     async def start(self) -> None:
         self._gate.sleep()  # the voice stepped aside for the call
-        self._gate._taps.add(self)
+        self._gate.taps.add(self)
 
     async def close(self) -> None:
-        self._gate._taps.discard(self)
+        self._gate.taps.discard(self)
 
     def offer(self, pcm: bytes) -> None:
         if self.heard.full():

@@ -110,8 +110,9 @@ def build(args: argparse.Namespace) -> Satellite:
     if args.managed:
         from nestor_satellite.pypi import PypiUpdater
 
-        extras = ("[voice,sounddevice,wake]" if args.wake_word else "[voice,sounddevice]") if args.voice else ""
-        options["updater"] = PypiUpdater(f"nestor-satellite{extras}", module="nestor_satellite")
+        extras = ",".join(["voice", "sounddevice"] * args.voice + ["wake"] * bool(args.wake_word))
+        options["updater"] = PypiUpdater(f"nestor-satellite[{extras}]" if extras else "nestor-satellite",
+                                         module="nestor_satellite")  # fmt: skip
     tokens = TokenStore(args.token_file or f"~/.config/nestor-satellite/{args.id}.json")
     return Satellite(
         args.core,
@@ -126,7 +127,7 @@ def build(args: argparse.Namespace) -> Satellite:
 
 
 class Shown(Body):
-    """In a terminal: says when the microphone wakes, sleeps or is muted."""
+    """In a terminal: says when the microphone wakes or sleeps."""
 
     def __init__(self, messages: Messages) -> None:
         self.messages = messages
@@ -167,8 +168,8 @@ async def follow_stdin(satellite: Satellite, *, typing: bool = False, talking: b
     while (line := await lines.get()) is not None:
         text = line.strip()
         if talking and not (typing and text):
-            if not (satellite.cancel() or satellite.wake()):
-                logger.warning("%s", satellite.messages("wake-refused"))
+            if not satellite.cancel():
+                satellite.wake()  # refused: the satellite says why
         elif text:
             try:
                 sent = satellite.send_text(text)

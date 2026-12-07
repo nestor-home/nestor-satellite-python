@@ -36,7 +36,7 @@ src/nestor_satellite/
 ├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
-├── wake.py       WakeGate: rules W1 to W7 of waking, between the microphone and the audio; WakeWord and
+├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and
 │                 VoiceActivity ports, Waking (what the body shows)
 ├── detectors.py  MicroWakeWord (microWakeWord, pymicro-wakeword) and SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
@@ -75,9 +75,9 @@ tests/            behaviour tests, including the server's black-box conformance 
 11. **Media sessions keep M1 to M4 in the SDK** (`media.py`): a connection only for an
    `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
    link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
-12. **Waking keeps W1 to W7 in the SDK** (`wake.py`): asleep, only silence goes out; awake from the word or `wake()`
+12. **Waking keeps W1 to W6 in the SDK** (`wake.py`): asleep, only silence goes out; awake from the word or `wake()`
    until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right after the core's
-   voice; muted wins. There is no continuous microphone, and a driver cannot bypass the gate. Engines of the `wake`
+   voice. There is no continuous microphone, and a driver cannot bypass the gate. Engines of the `wake`
    extra have permissive licences only (never a non-commercial model, e.g. openWakeWord's).
 9. **A method is declared only when the SDK carries it out**: `enrollment.qr` only with a `camera`
    the SDK reads QR codes from, `device_code.speech` only with a voice or a speaker.

@@ -436,7 +436,7 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
     assert not peers, "no peer connection is opened for a microphone that failed"
 
 
-# Waking (W1 to W6) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
+# Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
 
 
 class Speaking(AudioSource):
@@ -496,16 +496,13 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             assert await heard(session, loud=True), "right after its question, the core listens (W5)"
             assert device.cancel()
             assert (await link.next_of("observation.wake.cancelled"))["payload"] == {}
-            device.mute()
-            assert not device.wake(), "muted (W6)"
-            device.unmute()
             assert device.wake()
             await link.close(1001)
             async with asyncio.timeout(5):
                 while device.waking is not Waking.ASLEEP:
                     await asyncio.sleep(0.01)
-    awake, asleep, muted = Waking.AWAKE, Waking.ASLEEP, Waking.MUTED
-    assert body.states == [awake, asleep, awake, asleep, muted, asleep, awake, asleep], "the link lost: asleep (W4)"
+    awake, asleep = Waking.AWAKE, Waking.ASLEEP
+    assert body.states == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
 
 
 def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(tmp_path: Path) -> None:

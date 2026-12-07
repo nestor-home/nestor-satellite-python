@@ -10,7 +10,7 @@ Both read 16 kHz audio: the microphone's frames are brought down to it here, wha
 
 from pathlib import Path
 
-import numpy as np
+from av import AudioFrame, AudioResampler
 from pymicro_wakeword import MicroWakeWord as Engine
 from pymicro_wakeword import MicroWakeWordFeatures, Model
 from pysilero_vad import SileroVoiceActivityDetector
@@ -60,40 +60,39 @@ class SileroVad(VoiceActivity):
         self.threshold = threshold
         self._model = SileroVoiceActivityDetector()
         self._down = Downsampler()
-        self._waiting = b""  # Silero reads 32 ms at a time: what is left of the frames until then
+        self._waiting = bytearray()  # Silero reads 32 ms at a time: what is left of the frames until then
         self._speech = False
 
     def speech(self, pcm: bytes, sample_rate: int) -> bool:
         self._waiting += self._down(pcm, sample_rate)
         size = self._model.chunk_bytes()
         while len(self._waiting) >= size:
-            chunk, self._waiting = self._waiting[:size], self._waiting[size:]
-            self._speech = self._model(chunk) >= self.threshold
+            self._speech = self._model(bytes(self._waiting[:size])) >= self.threshold
+            del self._waiting[:size]
         return self._speech
 
     def reset(self) -> None:
         self._model.reset()
         self._down = Downsampler()
-        self._waiting, self._speech = b"", False
+        self._waiting.clear()
+        self._speech = False
 
 
 class Downsampler:
-    """16-bit mono PCM at any rate brought to 16 kHz, chunk after chunk: averaged over the samples each one replaces
-    (enough against aliasing for speech), then interpolated."""
+    """16-bit mono PCM at any rate brought to 16 kHz, chunk after chunk, by libswresample (PyAV): filtered across the
+    chunks' edges."""
 
     def __init__(self) -> None:
-        self._at = 0.0  # where the next output sample falls, from the last input sample of the previous chunk
-        self._last = 0.0
+        self._resampler: AudioResampler | None = None
+        self._rate = 0
 
     def __call__(self, pcm: bytes, sample_rate: int) -> bytes:
         if sample_rate == RATE:
             return pcm
-        step = sample_rate / RATE
-        samples = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
-        if (width := round(step)) > 1:
-            samples = np.convolve(samples, np.full(width, 1 / width, dtype=np.float32), mode="same")
-        samples = np.concatenate(([self._last], samples))
-        times = np.arange(self._at, len(samples) - 1, step)
-        self._at = (times[-1] + step if len(times) else self._at) - (len(samples) - 1)
-        self._last = float(samples[-1])
-        return np.interp(times, np.arange(len(samples)), samples).astype(np.int16).tobytes()
+        if self._resampler is None or sample_rate != self._rate:
+            self._resampler, self._rate = AudioResampler(format="s16", layout="mono", rate=RATE), sample_rate
+        frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
+        frame.planes[0].update(pcm)
+        frame.sample_rate = sample_rate
+        resampled = self._resampler.resample(frame)
+        return b"".join(bytes(out.planes[0])[: out.samples * 2] for out in resampled)

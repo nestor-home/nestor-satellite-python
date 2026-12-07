@@ -1314,7 +1314,7 @@ voice = [
     { name = "aiortc" },
 ]
 wake = [
-    { name = "numpy" },
+    { name = "av" },
     { name = "pymicro-wakeword" },
     { name = "pysilero-vad" },
 ]
@@ -1339,9 +1339,9 @@ requires-dist = [
     { name = "aiortc", marker = "extra == 'video'", specifier = ">=1.15" },
     { name = "aiortc", marker = "extra == 'voice'", specifier = ">=1.15" },
     { name = "av", marker = "extra == 'qr'", specifier = ">=14" },
+    { name = "av", marker = "extra == 'wake'", specifier = ">=14" },
     { name = "fluent-runtime", specifier = ">=0.4.0" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "numpy", marker = "extra == 'wake'", specifier = ">=2" },
     { name = "opencv-python-headless", marker = "extra == 'opencv'", specifier = ">=4.10" },
     { name = "packaging", specifier = ">=24" },
     { name = "pymicro-wakeword", marker = "extra == 'wake'", specifier = ">=2.5.0" },

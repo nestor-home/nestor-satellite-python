@@ -206,7 +206,7 @@ def test_a_satellite_nothing_wakes_says_so(
 
 
 async def test_enter_wakes_the_satellite_and_cuts_it_off_typed_text_still_goes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(cli.sys, "stdin", Lines("", "Bonjour", "", "", "fin"))
     args = cli.parse(["run", "--core", "http://n:8471", "--room", "bureau", "--token-file", str(tmp_path / "t"),
@@ -236,7 +236,6 @@ async def test_enter_wakes_the_satellite_and_cuts_it_off_typed_text_still_goes(
         monkeypatch.setattr(Satellite, name, method)
     await cli.serve(cli.build(args), typing=True, talking=True)
     assert done == ["cancel", "wake", "Bonjour", "cancel", "wake", "cancel", "fin"]
-    assert "Not awake: the microphone is muted" in caplog.text
 
 
 def test_a_wake_word_without_the_wake_extra_says_which_extra_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -250,4 +249,4 @@ def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -
     shown = cli.Shown(Messages("fr"))
     for state in Waking:
         shown.waking(state)
-    assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute.", "Micro coupé."]
+    assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute."]

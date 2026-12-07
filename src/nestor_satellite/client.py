@@ -139,7 +139,7 @@ class Satellite:
         they need `pip install nestor-satellite[voice]`. `ice_servers` (e.g.
         `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
         The microphone goes to the core only while the device is awake: from its `wake_word` heard on the device, or
-        from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`; `mute()` wins over both.
+        from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake_word`, `vad`: what listens on the device, with a `source` (`pip install nestor-satellite[wake]` for
         `nestor_satellite.detectors`). `vad` also reports when people speak while it sleeps (`audio.speech_activity`)
         and lets the stream catch up after the word.
@@ -301,24 +301,18 @@ class Satellite:
 
     @property
     def waking(self) -> Waking:
-        """Where the microphone stands: asleep, awake or muted."""
+        """Where the microphone stands: asleep or awake."""
         return self._microphone().state
 
     def wake(self) -> bool:
         """A person woke the device (a button, a touch, its program): its microphone goes to the core at once, until
-        the core puts it to sleep or `cancel`. `False` when it cannot: muted, or no link or audio to the core."""
+        the core puts it to sleep or `cancel`. `False` when it cannot: no link or audio to the core, or a call has the
+        microphone."""
         return self._microphone().wake()
 
     def cancel(self) -> bool:
         """A person cut the device off while awake: back to sleep, the core told. `False` when it was not awake."""
         return self._microphone().cancel()
-
-    def mute(self) -> None:
-        """The microphone is cut (a switch on the device): nothing wakes it, not even the core, until `unmute`."""
-        self._microphone().mute()
-
-    def unmute(self) -> None:
-        self._microphone().unmute()
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
@@ -456,7 +450,7 @@ class Satellite:
             video = await feed.open() if intent.video and feed is not None else None
             try:
                 await media.connect(http, device, token, intent.session, video=video,
-                                    source=self._call_microphone() if intent.audio else None,
+                                    source=self._gate.tap() if intent.audio and self._gate is not None else None,
                                     sink=self._sink if intent.audio else None)  # fmt: skip
             finally:
                 if video is not None and feed is not None:
@@ -508,9 +502,6 @@ class Satellite:
         logger.warning("%s", self.messages("core-unreachable"))
         if self._recorded is not None and not self._recorded.speaking:
             self._recorded.say("core-unreachable-spoken")
-
-    def _call_microphone(self) -> AudioSource | None:
-        return self._gate.tap() if self._gate is not None else self._source
 
     def _played(self, pcm: bytes) -> None:
         self.body.heartbeat()

@@ -38,7 +38,7 @@ video = ["aiortc>=1.15"]
 opencv = ["opencv-python-headless>=4.10"]
 # A wake word (microWakeWord) and voice activity (Silero VAD) heard on the device: `nestor_satellite.detectors`.
 wake = [
-    "numpy>=2",
+    "av>=14",
     "pymicro-wakeword>=2.5.0",
     "pysilero-vad>=3.4.1",
 ]

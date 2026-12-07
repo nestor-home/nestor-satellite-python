@@ -48,10 +48,8 @@ text-not-allowed = Nestor did not allow typing on this device.
 text-too-long = Too long to send: { $max } characters at most.
 microphone-failed = The microphone failed ({ $error }): trying again in { $seconds } s.
 no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Give it a wake word (--wake-word) or press Enter to talk (--enter-to-talk).
-wake-refused = Not awake: the microphone is muted, or the audio with Nestor is not connected.
 waking = { $state ->
     [awake] Listening.
-    [muted] Microphone muted.
    *[asleep] Asleep.
 }
 core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
