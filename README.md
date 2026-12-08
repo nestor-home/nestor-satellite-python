@@ -67,8 +67,8 @@ audio, with its variants (other spellings that should wake it: "Ritchie" for "Ri
 
 Any word works at once by keyword spotting ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache-2.0). This is
 not speech recognition: nothing is transcribed. The word and each variant are spelled into the pieces the model knows
-(accents dropped, upper-cased, longest piece first), and the model searches the sound for those sequences only. The
-sensitivity `s` sets, for every keyword, a boosting score `0.5 + s` and a trigger threshold `0.45 - 0.4 s`: at 0.5,
+(accents dropped, upper-cased, split into words at punctuation other than an apostrophe, longest piece first), and
+the model searches the sound for those sequences only. The sensitivity `s` sets, for every keyword, a boosting score `0.5 + s` and a trigger threshold `0.45 - 0.4 s`: at 0.5,
 sherpa-onnx's defaults (1.0 and 0.25), and the same formula in every Nestor SDK. The default model,
 `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (Apache-2.0), is downloaded once from sherpa-onnx's releases,
 checked by its size and SHA-256 and kept in `~/.cache/nestor-satellite`. It was trained on English: a name far from

@@ -79,12 +79,13 @@ def tuning(sensitivity: float) -> tuple[float, float]:
 
 
 def spell(word: str, tokens: Path) -> str:
-    """`word` in the model's pieces (`tokens.txt`: a piece and its id a line): accents dropped, upper-cased, each word
-    marked as one and cut longest piece first, e.g. "hey jarvis" is `▁HE Y ▁JA R VI S` for the default model."""
+    """`word` in the model's pieces (`tokens.txt`: a piece and its id a line): accents dropped, upper-cased, split into
+    words at spaces and at punctuation other than an apostrophe ("Jean-Luc" is JEAN and LUC), each word marked as one
+    and cut longest piece first, e.g. "hey jarvis" is `▁HE Y ▁JA R VI S` for the default model."""
     known = {line.split()[0] for line in tokens.read_text().splitlines() if line.strip()}
     plain = "".join(c for c in unicodedata.normalize("NFD", word) if not unicodedata.combining(c)).upper()
     pieces: list[str] = []
-    for part in plain.replace("-", " ").split():
+    for part in "".join(c if c.isalnum() or c == "'" else " " for c in plain).split():
         rest = WORD_START + part
         while rest:
             piece = next((rest[:end] for end in range(len(rest), 0, -1) if rest[:end] in known), None)

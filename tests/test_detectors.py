@@ -81,6 +81,8 @@ def test_the_sensitivity_sets_every_keywords_boost_and_threshold_as_in_every_sdk
 def test_a_word_is_spelled_without_its_accents_and_one_it_cannot_spell_is_refused(keywords: Path) -> None:
     assert spell("Zoé", keywords / "tokens.txt") == spell("ZOE", keywords / "tokens.txt")
     assert spell("hey jarvis", keywords / "tokens.txt") == "▁HE Y ▁JA R VI S"
+    for punctuated in ("Jean-Luc", "Jean.Luc", "jean, luc!"):
+        assert spell(punctuated, keywords / "tokens.txt") == "▁JE AN ▁ LU C", "split into words at punctuation"
     for word in ("東京", "R2-D2"):
         with pytest.raises(ValueError, match="cannot spell"):
             KeywordWakeWord(WakeSpec(word, variants=("Richie",)), keywords)
