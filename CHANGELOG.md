@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.8.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.7.0...v0.8.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* one peer lifecycle, one backoff, no test-only counter ([#75](https://github.com/nestor-home/nestor-satellite-python/issues/75))
+
+### Bug Fixes
+
+* **deps:** require aiortc 1.17.1 and test against nestor-home 0.20.1 ([#76](https://github.com/nestor-home/nestor-satellite-python/issues/76)) ([59629e0](https://github.com/nestor-home/nestor-satellite-python/commit/59629e01546d74b0efc1def09b6ee864b13eb3f4))
+
+
+### Code Refactoring
+
+* one peer lifecycle, one backoff, no test-only counter ([#75](https://github.com/nestor-home/nestor-satellite-python/issues/75)) ([e52b471](https://github.com/nestor-home/nestor-satellite-python/commit/e52b4718afe9a4e97e583ce66f315a1e4f87bb0d))
+
 ## [0.7.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.6.0...v0.7.0) (2026-12-08)
 
 
