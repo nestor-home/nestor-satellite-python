@@ -24,8 +24,9 @@ WORD_MAX = 64  # characters of a wake word
 SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snapshot`): about 3 MB of JPEG
 NOTES_MAX = 512  # characters of the address of an update's notes
 WAKE_ERROR_MAX = 500  # characters of why the household's wake word model could not be used
-MODEL_FORMAT = "openwakeword"  # the only wake word model format: a classifier on openWakeWord's embeddings
+VARIANTS_MAX = 10  # other spellings of the household's wake word
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_FORMAT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 
 def envelope(message_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -108,17 +109,22 @@ def snapshot(of: str, jpeg: bytes) -> dict[str, Any]:
 
 @dataclass(frozen=True, slots=True)
 class WakeModel:
-    """A wake word model the household gave for its word, fetched from the core and checked by its digest."""
+    """A model trained for the household's word, fetched from the core and checked by its digest. `format` names
+    what can run it (e.g. `livekit-v2`): a device uses it only with an engine for that format."""
 
+    format: str
     sha256: str
     size: int  # bytes
 
 
 @dataclass(frozen=True, slots=True)
 class WakeSetting:
-    """The household's wake word (`welcome.wake`, `intent.wake_word`), and the model trained for it, if any."""
+    """The household's wake word (`welcome.wake`, `intent.wake_word`): its other spellings, how easily it wakes (0 to
+    1, higher wakes more easily) and the model trained for it, if any."""
 
     word: str
+    variants: tuple[str, ...] = ()
+    sensitivity: float = 0.5
     model: WakeModel | None = None
 
 
@@ -283,19 +289,29 @@ def parse(data: Any) -> Received:
 
 
 def _wake(value: Any) -> WakeSetting:
-    word, model = value["word"], value["model"]
-    if not isinstance(word, str) or not 0 < len(word) <= WORD_MAX:
+    word, variants, sensitivity, model = value["word"], value["variants"], value["sensitivity"], value["model"]
+    if not _word(word):
         raise ValueError(f"expected a wake word of 1 to {WORD_MAX} characters")
+    if not isinstance(variants, list) or len(variants) > VARIANTS_MAX or not all(_word(v) for v in variants):
+        raise ValueError(f"expected at most {VARIANTS_MAX} variants of 1 to {WORD_MAX} characters")
+    if len(set(variants)) != len(variants):
+        raise ValueError("expected distinct variants")
+    if isinstance(sensitivity, bool) or not isinstance(sensitivity, int | float) or not 0 <= sensitivity <= 1:
+        raise ValueError("expected a sensitivity from 0 to 1")
     if model is None:
-        return WakeSetting(word)
-    sha256, size = model["sha256"], model["size"]
+        return WakeSetting(word, tuple(variants), float(sensitivity))
+    model_format, sha256, size = model["format"], model["sha256"], model["size"]
+    if not isinstance(model_format, str) or not _FORMAT.fullmatch(model_format):
+        raise ValueError("expected a model's format: lowercase letters, digits, dots, dashes, underscores")
     if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
         raise ValueError("expected a model's sha256 in 64 lowercase hexadecimal digits")
     if isinstance(size, bool) or not isinstance(size, int) or size < 1:
         raise ValueError("expected a model's size, a positive integer")
-    if model["format"] != MODEL_FORMAT:
-        raise ValueError(f"expected a model of format {MODEL_FORMAT}")
-    return WakeSetting(word, WakeModel(sha256, size))
+    return WakeSetting(word, tuple(variants), float(sensitivity), WakeModel(model_format, sha256, size))
+
+
+def _word(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= WORD_MAX
 
 
 def _session(value: Any) -> str:

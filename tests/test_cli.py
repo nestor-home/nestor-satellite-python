@@ -24,6 +24,7 @@ from nestor_satellite import (
     Satellite,
     SilenceSource,
     TokenStore,
+    WakeSpec,
     Waking,
     cli,
     pypi,
@@ -232,7 +233,10 @@ def test_the_wake_options_go_together_and_with_the_voice(tmp_path: Path) -> None
     for flags, error in (
         (["--no-voice", "--text", "--enter-to-talk"], "need the voice"),
         (["--no-voice", "--text", "--wake-word", "Richie"], "need the voice"),
+        (["--no-voice", "--text", "--wake-sensitivity", "0.7"], "need the voice"),
         (["--keywords-model", str(tmp_path / "missing")], "no folder"),
+        (["--wake-variants", "Ritchie"], "go with --wake-word"),
+        (["--wake-word", "Richie", "--wake-sensitivity", "1.5"], "sensitivity is from 0 to 1"),
     ):
         with pytest.raises(ValueError, match=error):
             cli.build(cli.parse([*common, *flags]))
@@ -308,16 +312,21 @@ def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -
 def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def satellite(argv: list[str], wake_word: str | None) -> Satellite:
+    def options(argv: list[str], wake_word: str | None) -> dict[str, Any]:
         parser = argparse.ArgumentParser(prog="my-robot")
         cli.add_audio_arguments(parser, wake_word=wake_word)
-        options = cli.audio_options(parser.parse_args(argv))
+        return cli.audio_options(parser.parse_args(argv))
+
+    def satellite(argv: list[str], wake_word: str | None) -> Satellite:
         robot = Manifest(Device("robot", "robot", "salon"))
-        return Satellite("http://n:8471", robot, tokens=TokenStore(tmp_path / "t"), environ={}, **options)
+        return Satellite("http://n:8471", robot, tokens=TokenStore(tmp_path / "t"), environ={},
+                         **options(argv, wake_word))  # fmt: skip
 
     robot = satellite(["--input-device", "2"], wake_word="Reachy")
     assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
     assert robot.hears_words
+    own = options(["--wake-variants", "Ritchie, Richi,Ritchie", "--wake-sensitivity", "0.8"], wake_word="Richie")
+    assert own["wake_word"] == WakeSpec("Richie", ("Ritchie", "Richi"), 0.8)
     without_the_wake_extra(monkeypatch)
     assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
 

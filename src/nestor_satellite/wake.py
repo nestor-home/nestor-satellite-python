@@ -12,7 +12,8 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
   `observation.wake` (`by: listen`) and sends its microphone at once; otherwise it sends nothing (the ack only).
 - W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
-- W7. It listens for the household's word as the core last gave it (`listen_for`, see `nestor_satellite.wake_word`).
+- W7. It listens for the household's word and its variants as the core last gave them, at its sensitivity
+  (`listen_for`, see `nestor_satellite.wake_word`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
 reads the gate once it is up (`read`, `close`), and a call reads it whole (`tap`). Woken while Nestor cannot be
@@ -29,7 +30,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -81,17 +82,44 @@ class WakeWord(ABC):
         return None
 
 
-class WakeEngines(ABC):
-    """Builds what listens for a word: any word by keyword spotting, or a model trained for that word. Both may take a
-    while (a download, a model loaded): they are called off the event loop, and raise when they cannot."""
+@dataclass(frozen=True, slots=True)
+class ModelFile:
+    """A model trained for a word, on the disk once its SHA-256 matched: `format` names what can run it."""
 
-    @abstractmethod
-    def keywords(self, word: str) -> WakeWord:
-        """`word` as people say it ("Nestor", "hey Nestor"), spotted with no training."""
+    format: str
+    path: Path
 
-    @abstractmethod
-    def model(self, word: str, path: Path) -> WakeWord:
-        """`word`, heard by the model at `path`, in openWakeWord's format (a checked ONNX file)."""
+
+@dataclass(frozen=True, slots=True)
+class WakeSpec:
+    """What to listen for: the word as people say it ("Nestor", "hey Nestor"), its other written spellings
+    (`variants`, e.g. "Ritchie" for "Richie"), how easily it wakes (`sensitivity`, 0 to 1: higher wakes more easily,
+    and more often by mistake) and the model trained for it, if any."""
+
+    word: str
+    variants: tuple[str, ...] = ()
+    sensitivity: float = 0.5
+    model: ModelFile | None = None
+
+    def __post_init__(self) -> None:
+        if not all(0 < len(word) <= wire.WORD_MAX for word in (self.word, *self.variants)):
+            raise ValueError(f"a wake word and its variants hold 1 to {wire.WORD_MAX} characters")
+        if len(self.variants) > wire.VARIANTS_MAX or len(set(self.variants)) != len(self.variants):
+            raise ValueError(f"a wake word has at most {wire.VARIANTS_MAX} distinct variants")
+        if not 0 <= self.sensitivity <= 1:
+            raise ValueError("a wake word's sensitivity is from 0 to 1")
+
+
+type Engine = Callable[[WakeSpec], WakeWord]  # builds what listens; may take a while, raises when it cannot
+
+
+class WakeEngines:
+    """What can listen for a word on the device: `keywords`, any word at once by keyword spotting, and an engine per
+    model format (`models`), for a model trained for that word. Engines are called off the event loop."""
+
+    def __init__(self, keywords: Engine, models: Mapping[str, Engine] | None = None) -> None:
+        self.keywords = keywords
+        self.models = dict(models or {})
 
 
 def cache_dir() -> Path:

@@ -61,32 +61,44 @@ button, a touch). Nestor puts it back to sleep once it has answered, and may kee
 asked aloud. A device with no trigger never sends its microphone otherwise. Woken while Nestor cannot be reached, a
 device with a speaker says so in its own recorded voice and goes back to sleep.
 
-The household has one word, set in Nestor and given to every device that captures audio; the device listens for it
-and tells Nestor how. Any word works at once by keyword spotting ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx),
-Apache-2.0). Its default model, `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (Apache-2.0), is downloaded once
-from sherpa-onnx's releases, checked by its SHA-256 and kept in `~/.cache/nestor-satellite`. It was trained on English:
-a word is spelled in English pieces with its accents dropped, so a name far from English is heard less well. When the
-household has a model trained for its word, the device fetches it from Nestor, checks its SHA-256 and keeps it by its
-digest; this SDK cannot load such a model yet, so it spots the word by keywords and tells Nestor why.
+The household has one word, set in Nestor (by default the assistant's name) and given to every device that captures
+audio, with its variants (other spellings that should wake it: "Ritchie" for "Richie") and a sensitivity from 0 to 1
+(higher wakes more easily, and more often by mistake). The device listens for them and tells Nestor how.
+
+Any word works at once by keyword spotting ([sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache-2.0). This is
+not speech recognition: nothing is transcribed. The word and each variant are spelled into the pieces the model knows
+(accents dropped, upper-cased, longest piece first), and the model searches the sound for those sequences only. The
+sensitivity `s` sets, for every keyword, a boosting score `0.5 + s` and a trigger threshold `0.45 - 0.4 s`: at 0.5,
+sherpa-onnx's defaults (1.0 and 0.25), and the same formula in every Nestor SDK. The default model,
+`sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01` (Apache-2.0), is downloaded once from sherpa-onnx's releases,
+checked by its size and SHA-256 and kept in `~/.cache/nestor-satellite`. It was trained on English: a name far from
+English is heard less well, and variants help.
+
+A model trained elsewhere for the household's word can be added in Nestor with its format. Engines are registered by
+format: a device fetches the model only when it has an engine for that format, checks its size and SHA-256 and keeps it
+by its digest. This SDK ships no such engine yet; without one, or when the model cannot be fetched, checked or loaded,
+the device spots the word by keywords and tells Nestor why.
 
 ```python
-from nestor_satellite.detectors import Engines, SileroVad
+from nestor_satellite import WakeEngines, WakeSpec
+from nestor_satellite.detectors import Keywords, SileroVad
 
 satellite = Satellite(
     ...,
     source=Microphone(),
-    wake=Engines(),  # the household's word; Engines(keywords_model=folder) for another sherpa-onnx model
-    wake_word="hey nestor",  # until Nestor gives its word
+    wake=WakeEngines(Keywords()),  # Keywords(folder) for another sherpa-onnx model; models={"format": engine}
+    wake_word=WakeSpec("Richie", variants=("Ritchie",)),  # until Nestor gives its word
     vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
     body=MyBody(),  # MyBody.waking(state): asleep or awake, to show it
 )
 button.on_press = lambda: loop.call_soon_threadsafe(satellite.wake)  # from its thread; satellite.cancel cuts it off
 ```
 
-With the extra installed, the command listens for the household's word; `--wake-word "hey nestor"` applies until
-Nestor gives its word, `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes
-it by Enter: an empty line wakes it, another cuts it off. sherpa-onnx and Silero VAD (MIT) come with the extra.
-`WakeWord` and `WakeEngines` are ports: plug another engine in. See
+An engine is a function of a `WakeSpec` (word, variants, sensitivity and, for a model's engine, the checked file and
+its format) that returns a `WakeWord`. With the extra installed, the command listens for the household's word;
+`--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
+`--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
+line wakes it, another cuts it off. sherpa-onnx and Silero VAD (MIT) come with the extra. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
 A driver with a command of its own takes the same audio arguments from `nestor_satellite.cli`:
@@ -94,7 +106,7 @@ A driver with a command of its own takes the same audio arguments from `nestor_s
 ```python
 from nestor_satellite import cli
 
-cli.add_audio_arguments(parser)  # --wake-word, --keywords-model, --enter-to-talk, devices
+cli.add_audio_arguments(parser)  # --wake-word, --wake-variants, --wake-sensitivity, --keywords-model, ...
 satellite = Satellite(..., **cli.audio_options(args))  # source, sink, and with the wake extra wake, vad, wake_word
 await cli.serve(satellite, talking=args.enter_to_talk, run=my_driver.run())  # stdin followed while it runs
 ```

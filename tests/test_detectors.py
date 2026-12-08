@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from nestor_satellite import AudioSource, Detection, WakeWord, detectors
-from nestor_satellite.detectors import Engines, KeywordWakeWord, SileroVad, keywords_model, spell
+from nestor_satellite import AudioSource, Detection, WakeSpec, WakeWord, detectors
+from nestor_satellite.detectors import Keywords, KeywordWakeWord, SileroVad, keywords_model, spell, tuning
 from nestor_satellite.i18n import Messages
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, WakeGate
@@ -46,24 +46,44 @@ def heard(word: WakeWord, frames: list[bytes], rate: int = 48_000) -> list[tuple
 
 @pytest.mark.parametrize("rate", [48_000, 44_100, 16_000])
 def test_any_word_is_spotted_once_right_after_it_is_said(keywords: Path, rate: int) -> None:
-    word = KeywordWakeWord("Hey Jarvis", keywords)
+    word = KeywordWakeWord(WakeSpec("Hey Jarvis"), keywords)
     frames = recorded("hey-jarvis-lights.wav", rate)
     [(at, found)] = heard(word, frames, rate)
-    assert (found.word, found.score) == ("Hey Jarvis", KeywordWakeWord.threshold)
+    assert (found.word, found.score) == ("Hey Jarvis", 0.25)
     assert word_end(frames) < at <= word_end(frames) + KeywordWakeWord.delay_s / 0.02, "within its delay"
 
 
+def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
+    word = KeywordWakeWord(WakeSpec("Nestor", variants=("hey jarvis", "東京")), keywords)
+    assert [found.word for _, found in heard(word, recorded("hey-jarvis-lights.wav"))] == ["Nestor"]
+
+
 def test_other_speech_or_another_word_does_not_wake_it(keywords: Path) -> None:
-    assert not heard(KeywordWakeWord("hey jarvis", keywords), recorded("garden.wav"))
-    assert not heard(KeywordWakeWord("Nestor", keywords), recorded("hey-jarvis-lights.wav"))
+    assert not heard(KeywordWakeWord(WakeSpec("hey jarvis"), keywords), recorded("garden.wav"))
+    assert not heard(KeywordWakeWord(WakeSpec("Nestor"), keywords), recorded("hey-jarvis-lights.wav"))
+
+
+@pytest.mark.parametrize(
+    ("sensitivity", "boost", "threshold"),
+    [(0.0, "0.500", "0.450"), (0.5, "1.000", "0.250"), (1.0, "1.500", "0.050")],
+)
+def test_the_sensitivity_sets_every_keywords_boost_and_threshold_as_in_every_sdk(
+    keywords: Path, sensitivity: float, boost: str, threshold: str
+) -> None:
+    """boost = 0.5 + s, threshold = 0.45 - 0.4 s: sherpa-onnx's defaults at 0.5, written with 3 decimals."""
+    assert tuple(f"{value:.3f}" for value in tuning(sensitivity)) == (boost, threshold)
+    lines = detectors.keywords(WakeSpec("Nestor", ("NESTOR", "Nestore"), sensitivity), keywords / "tokens.txt")
+    assert lines == [f"▁NE S T OR :{boost} #{threshold} @Nestor", f"▁NE S T OR E :{boost} #{threshold} @Nestor"], (
+        "one line per distinct spelling, labelled with the word"
+    )
 
 
 def test_a_word_is_spelled_without_its_accents_and_one_it_cannot_spell_is_refused(keywords: Path) -> None:
     assert spell("Zoé", keywords / "tokens.txt") == spell("ZOE", keywords / "tokens.txt")
     assert spell("hey jarvis", keywords / "tokens.txt") == "▁HE Y ▁JA R VI S"
-    for word in ("東京", "R2-D2", "  "):
+    for word in ("東京", "R2-D2"):
         with pytest.raises(ValueError, match="cannot spell"):
-            KeywordWakeWord(word, keywords)
+            KeywordWakeWord(WakeSpec(word, variants=("Richie",)), keywords)
 
 
 def test_a_downloaded_keyword_spotting_model_that_is_not_the_expected_one_is_never_kept(
@@ -79,11 +99,8 @@ def test_a_downloaded_keyword_spotting_model_that_is_not_the_expected_one_is_nev
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_engines_spot_a_word_by_keywords_and_say_they_load_no_model(tmp_path: Path) -> None:
-    engines = Engines()  # the default keyword spotting model, from the SDK's cache
-    assert heard(engines.keywords("Hey Jarvis"), recorded("hey-jarvis-lights.wav"))
-    with pytest.raises(ValueError, match="this device cannot load openwakeword models"):
-        engines.model("Hey Jarvis", tmp_path / "hey_jarvis.onnx")
+def test_the_keywords_engine_takes_the_default_model_from_the_cache() -> None:
+    assert heard(Keywords()(WakeSpec("Hey Jarvis")), recorded("hey-jarvis-lights.wav"))
 
 
 def test_silero_tells_speech_from_silence() -> None:
@@ -114,7 +131,7 @@ def loud(pcm: bytes) -> bool:
 async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     frames = recorded("hey-jarvis-lights.wav")
     clip, sent, woke = Clip(frames), [], []
-    gate = WakeGate(clip, word=KeywordWakeWord("Hey Jarvis", keywords_model()), vad=SileroVad(),
+    gate = WakeGate(clip, word=KeywordWakeWord(WakeSpec("Hey Jarvis"), keywords_model()), vad=SileroVad(),
                     send=lambda _capability, message: sent.append(message["type"]) or True,
                     changed=lambda _state: woke.append(clip.said), messages=Messages("en"),
                     unreachable=lambda: None, resample=Resampler(DETECTION_RATE))  # fmt: skip

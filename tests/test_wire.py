@@ -127,26 +127,31 @@ def test_a_wake_off_contract_is_refused_before_it_is_sent(by: WakeBy, word: Any,
 
 
 DIGEST = "ab" * 32
-MODEL = {"sha256": DIGEST, "size": 2_400_000, "format": "openwakeword"}
+MODEL = {"format": "livekit-v2", "sha256": DIGEST, "size": 2_400_000}
+WORD = {"word": "Richie", "variants": ["Ritchie"], "sensitivity": 0.7, "model": None}
 
 
 def test_the_households_word_comes_with_the_welcome_and_when_it_changes() -> None:
     welcome = {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"]}
     assert wire.parse(message("welcome", welcome)).message == wire.Welcome("d", "salon", frozenset({"audio.capture"}))
-    given = wire.parse(message("welcome", welcome | {"wake": {"word": "Richie", "model": MODEL}})).message
+    given = wire.parse(message("welcome", welcome | {"wake": WORD | {"model": MODEL}})).message
     assert isinstance(given, wire.Welcome)
-    assert given.wake == wire.WakeSetting("Richie", wire.WakeModel(DIGEST, 2_400_000))
-    changed = wire.parse(message("intent.wake_word", {"word": "Nestor", "model": None})).message
-    assert changed == wire.WakeWordIntent(wire.WakeSetting("Nestor"))
+    expected = wire.WakeSetting("Richie", ("Ritchie",), 0.7, wire.WakeModel("livekit-v2", DIGEST, 2_400_000))
+    assert given.wake == expected
+    changed = wire.parse(message("intent.wake_word", WORD | {"variants": [], "sensitivity": 0})).message
+    assert changed == wire.WakeWordIntent(wire.WakeSetting("Richie", (), 0.0))
 
 
 @pytest.mark.parametrize(
     "payload",
-    [{"word": "", "model": None}, {"word": "x" * 65, "model": None}, {"word": "Richie"},
-     {"word": "Richie", "model": MODEL | {"sha256": "AB" * 32}}, {"word": "Richie", "model": MODEL | {"size": 0}},
-     {"word": "Richie", "model": MODEL | {"format": "livekit-wakeword"}}],
-    ids=["an empty word", "a word too long", "no model said", "a digest in capitals", "an empty model",
-         "another format"],
+    [WORD | {"word": ""}, WORD | {"word": "x" * 65}, {"word": "Richie", "model": None},
+     WORD | {"variants": ["Ritchie", "Ritchie"]}, WORD | {"variants": [f"R{i}" for i in range(11)]},
+     WORD | {"variants": [""]}, WORD | {"sensitivity": 1.2}, WORD | {"sensitivity": True},
+     WORD | {"model": MODEL | {"sha256": "AB" * 32}}, WORD | {"model": MODEL | {"size": 0}},
+     WORD | {"model": MODEL | {"format": "Not A Format"}}, WORD | {"model": MODEL | {"format": "x" * 65}}],
+    ids=["an empty word", "a word too long", "no variants nor sensitivity said", "a variant twice", "too many variants",
+         "an empty variant", "a sensitivity above 1", "a sensitivity that is a boolean", "a digest in capitals",
+         "an empty model", "a format with spaces and capitals", "a format too long"],
 )  # fmt: skip
 def test_a_wake_word_off_contract_is_refused(payload: dict[str, Any]) -> None:
     with pytest.raises(ProtocolError):

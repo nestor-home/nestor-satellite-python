@@ -36,13 +36,15 @@ src/nestor_satellite/
 ├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
-├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord, WakeEngines and
-│                 VoiceActivity ports, Waking (what the body shows)
-├── wake_word.py  WakeWords: rule W7, the household's word from the core, its model fetched and checked by its digest
+├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and VoiceActivity
+│                 ports, WakeSpec, WakeEngines (keywords and an engine per model format), Waking (what the body shows)
+├── wake_word.py  WakeWords: rule W7, the household's word, variants and sensitivity from the core; a model fetched
+│                 only for a format with an engine, checked by size and SHA-256, kept by its digest
 ├── backoff.py    Backoff: the growing delay before trying again (link, audio connection, microphone)
 ├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
 │                 and the detectors (the microphone resampled once for both)
-├── detectors.py  KeywordWakeWord (sherpa-onnx), Engines, SileroVad (pysilero-vad): the `wake` extra
+├── detectors.py  Keywords and KeywordWakeWord (sherpa-onnx keyword spotting, `tuning` of the sensitivity shared with
+│                 the other SDKs), SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
@@ -87,7 +89,8 @@ tests/            behaviour tests, including the server's black-box conformance 
    word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right
    after the core's voice; the word is the household's, and a model is used only once its SHA-256 matches. There is no
    continuous microphone, and a driver cannot bypass the gate. Engines of the `wake` extra have permissive licences
-   only (never a non-commercial model, e.g. openWakeWord's).
+   only, their frontends and training data included. The sensitivity's mapping (`detectors.tuning`) is the same in
+   the Rust and TypeScript SDKs: change it in all three.
 
 ## Code conventions
 

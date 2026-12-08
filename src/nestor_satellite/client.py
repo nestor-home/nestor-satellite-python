@@ -74,7 +74,7 @@ from nestor_satellite.protocol import (
     ProtocolError,
 )
 from nestor_satellite.update import Updater, Updates
-from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeEngines, WakeGate, Waking, cache_dir
+from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeEngines, WakeGate, WakeSpec, Waking, cache_dir
 from nestor_satellite.wake_word import WakeWords
 
 if TYPE_CHECKING:
@@ -121,7 +121,7 @@ class Satellite:
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
         wake: WakeEngines | None = None,
-        wake_word: str | None = None,
+        wake_word: WakeSpec | None = None,
         vad: VoiceActivity | None = None,
         display: Display | None = None,
         voice: Voice | None = None,
@@ -148,11 +148,11 @@ class Satellite:
         `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
         The microphone goes to the core only while the device is awake: from the household's wake word heard on the
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
-        `wake`, `vad`: what listens on the device, with a `source` (`nestor_satellite.detectors.Engines` and
-        `SileroVad`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word the core gives
-        (W7); before it gives one, the device's own `wake_word`. `vad` also reports when people speak while it sleeps
-        (`audio.speech_activity`) and lets the stream catch up after the word: without it, what was heard since the
-        word stays as latency.
+        `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
+        `nestor_satellite.detectors`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word,
+        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `vad` also
+        reports when people speak while it sleeps (`audio.speech_activity`) and lets the stream catch up after the
+        word: without it, what was heard since the word stays as latency.
         `wake()` and `cancel()` are called on the event loop: from a button's thread, through
         `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).

@@ -101,10 +101,12 @@ def test_what_listens_for_the_households_word_follows_the_schema(message: dict[s
 @pytest.mark.parametrize(
     ("message_type", "payload", "expected"),
     [("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
-                  "wake": {"word": "Richie", "model": {"sha256": "0f" * 32, "size": 7, "format": "openwakeword"}}},
-      wire.Welcome("d", "salon", frozenset({"audio.capture"}), wake=wire.WakeSetting("Richie",
-                                                                                    wire.WakeModel("0f" * 32, 7)))),
-     ("intent.wake_word", {"word": "Nestor", "model": None}, wire.WakeWordIntent(wire.WakeSetting("Nestor")))],
+                  "wake": {"word": "Richie", "variants": ["Ritchie"], "sensitivity": 0.6,
+                           "model": {"format": "livekit-v2", "sha256": "0f" * 32, "size": 7}}},
+      wire.Welcome("d", "salon", frozenset({"audio.capture"}),
+                   wake=wire.WakeSetting("Richie", ("Ritchie",), 0.6, wire.WakeModel("livekit-v2", "0f" * 32, 7)))),
+     ("intent.wake_word", {"word": "Nestor", "variants": [], "sensitivity": 0.5, "model": None},
+      wire.WakeWordIntent(wire.WakeSetting("Nestor")))],
     ids=["welcome with the household's word", "a new word"],
 )  # fmt: skip
 def test_the_sdk_reads_the_households_word_as_the_schema_gives_it(

@@ -1,17 +1,18 @@
 """What listens on the device while it sleeps (`pip install 'nestor-satellite[wake]'`), with permissive licences only:
 
-- `KeywordWakeWord`: any word, with no training, by sherpa-onnx's open-vocabulary keyword spotting
-  (https://github.com/k2-fsa/sherpa-onnx, Apache-2.0). Its default model, `KEYWORDS_MODEL`
+- `Keywords`: any word, with no training, by sherpa-onnx's keyword spotting (https://github.com/k2-fsa/sherpa-onnx,
+  Apache-2.0). It does not transcribe: the word and each variant are spelled into the model's pieces, and its
+  transducer searches the audio for those sequences only, each with a boosting score and a trigger threshold that
+  follow the sensitivity (`tuning`). Its default model, `KEYWORDS_MODEL`
   (sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, Apache-2.0), was trained on English speech (GigaSpeech): a
   word is spelled in its English pieces, accents dropped ("Zoé" is heard as "Zoe"), and a name far from English may be
-  missed or heard too often. It is downloaded once from sherpa-onnx's GitHub releases, checked against its SHA-256 and
-  kept in the cache (`keywords_model`). Another keyword spotting model of sherpa-onnx with English pieces is a folder.
+  missed or heard too often; variants ("Ritchie" for "Richie") help. It is downloaded once from sherpa-onnx's GitHub
+  releases, checked against its size and SHA-256 and kept in the cache (`keywords_model`). Another keyword spotting
+  model of sherpa-onnx is a folder.
 - `SileroVad`: Silero VAD (https://github.com/snakers4/silero-vad, MIT), run by pysilero-vad (MIT).
 
-Both read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. `Engines`
-builds what listens for the household's word (`WakeEngines`): by keywords, sherpa-onnx loaded only once a word is
-listened for. It loads no model trained for a word yet (no runtime for one with a permissive frontend): the device
-says so, and spots the word by keywords.
+Both read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. No engine
+for a model trained for a word ships yet: give one to `WakeEngines(models=...)` by its format.
 """
 
 import hashlib
@@ -26,8 +27,7 @@ import numpy as np
 from pysilero_vad import SileroVoiceActivityDetector
 
 from nestor_satellite.resampling import Resampler
-from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeEngines, WakeWord, cache_dir
-from nestor_satellite.wire import MODEL_FORMAT
+from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeSpec, WakeWord, cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +68,16 @@ def keywords_model(cache: Path | None = None) -> Path:
     return folder
 
 
+def tuning(sensitivity: float) -> tuple[float, float]:
+    """The boosting score and the trigger threshold of every keyword for a `sensitivity` from 0 to 1, the same in
+    every Nestor SDK: boost = 0.5 + s (0.5 to 1.5), threshold = 0.45 - 0.4 s (0.45 to 0.05). At 0.5 they are
+    sherpa-onnx's defaults (1.0 and 0.25). A higher boost favours the keyword's path in the search, a lower threshold
+    asks less of each of its pieces: both wake more easily."""
+    if not 0 <= sensitivity <= 1:
+        raise ValueError("a sensitivity is from 0 to 1")
+    return 0.5 + sensitivity, 0.45 - 0.4 * sensitivity
+
+
 def spell(word: str, tokens: Path) -> str:
     """`word` in the model's pieces (`tokens.txt`: a piece and its id a line): accents dropped, upper-cased, each word
     marked as one and cut longest piece first, e.g. "hey jarvis" is `▁HE Y ▁JA R VI S` for the default model."""
@@ -87,31 +97,47 @@ def spell(word: str, tokens: Path) -> str:
     return " ".join(pieces)
 
 
+def keywords(spec: WakeSpec, tokens: Path) -> list[str]:
+    """The lines of sherpa-onnx's keywords file for `spec`: one per distinct spelling, the word then each variant, each
+    with the boost and threshold of its sensitivity and labelled with the word, e.g. `▁NE S TOR :1.000 #0.250 @Nestor`.
+    A word it cannot spell raises; a variant it cannot spell is left out."""
+    boost, threshold = tuning(spec.sensitivity)
+    spellings = [spell(spec.word, tokens)]
+    for variant in spec.variants:
+        try:
+            spelled = spell(variant, tokens)
+        except ValueError as error:
+            logger.warning("%s: variant left out", error)
+            continue
+        if spelled not in spellings:
+            spellings.append(spelled)
+    label = "_".join(spec.word.split())  # the file's syntax: no space in a label
+    return [f"{spelled} :{boost:.3f} #{threshold:.3f} @{label}" for spelled in spellings]
+
+
 class KeywordWakeWord(WakeWord):
-    """A word spotted by sherpa-onnx. It tells no probability, only that every piece of the word cleared its
-    threshold: that threshold is the score sent with the wake, a lower bound."""
+    """A word and its variants spotted by sherpa-onnx. It tells no probability, only that every piece of a spelling
+    cleared its threshold: that threshold is the score sent with the wake, a lower bound."""
 
     # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio): spotted 0.42 s after the word ends.
     delay_s = 0.5
-    threshold = 0.25  # sherpa-onnx's own
 
-    def __init__(self, word: str, folder: Path) -> None:
-        """`word` as people say it; `folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in
-        ONNX, the int8 ones when there are both, and `tokens.txt`)."""
+    def __init__(self, spec: WakeSpec, folder: Path) -> None:
+        """`folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in ONNX, the int8 ones when
+        there are both, and `tokens.txt`)."""
         from sherpa_onnx import KeywordSpotter
 
-        self.word = word
+        self.word = spec.word
         tokens = folder / "tokens.txt"
         if not tokens.is_file():
             raise ValueError(f"{folder} is not a keyword spotting model: no tokens.txt")
-        keywords = f"{spell(word, tokens)} @{'_'.join(word.split())}"
+        _, self.threshold = tuning(spec.sensitivity)
         with tempfile.NamedTemporaryFile("w", suffix=".txt") as listed:  # the spotter reads its words from a file
-            listed.write(keywords + "\n")
+            listed.write("\n".join(keywords(spec, tokens)) + "\n")
             listed.flush()
             self._spotter = KeywordSpotter(tokens=str(tokens), encoder=_part(folder, "encoder"),
                                            decoder=_part(folder, "decoder"), joiner=_part(folder, "joiner"),
-                                           keywords_file=listed.name, keywords_threshold=self.threshold,
-                                           num_threads=1)  # fmt: skip
+                                           keywords_file=listed.name, num_threads=1)  # fmt: skip
         self._stream = self._spotter.create_stream()
         self._down = Resampler(DETECTION_RATE)
 
@@ -123,7 +149,7 @@ class KeywordWakeWord(WakeWord):
             self._spotter.decode_stream(self._stream)
             if self._spotter.get_result(self._stream):
                 self._spotter.reset_stream(self._stream)
-                found = Detection(self.word, self.threshold)
+                found = Detection(self.word, round(self.threshold, 3))
         return found
 
     def reset(self) -> None:
@@ -139,21 +165,18 @@ def _part(folder: Path, part: str) -> str:
     return str(found[0])
 
 
-class Engines(WakeEngines):
-    """Keyword spotting by sherpa-onnx; no model trained for a word."""
+class Keywords:
+    """The keywords engine of `WakeEngines`: `KeywordWakeWord` on a sherpa-onnx model."""
 
-    def __init__(self, *, keywords_model: Path | None = None, cache: Path | None = None) -> None:
-        """`keywords_model`: the folder of a sherpa-onnx keyword spotting model; by default `KEYWORDS_MODEL`,
-        downloaded into `cache` (by default the SDK's) the first time a word is spotted."""
-        self._folder, self._cache = keywords_model, cache
+    def __init__(self, folder: Path | None = None, *, cache: Path | None = None) -> None:
+        """`folder`: a sherpa-onnx keyword spotting model; by default `KEYWORDS_MODEL`, downloaded into `cache` (by
+        default the SDK's) the first time a word is spotted."""
+        self._folder, self._cache = folder, cache
 
-    def keywords(self, word: str) -> WakeWord:
+    def __call__(self, spec: WakeSpec) -> WakeWord:
         if self._folder is None:
             self._folder = keywords_model(self._cache)
-        return KeywordWakeWord(word, self._folder)
-
-    def model(self, word: str, path: Path) -> WakeWord:
-        raise ValueError(f"this device cannot load {MODEL_FORMAT} models")
+        return KeywordWakeWord(spec, self._folder)
 
 
 class SileroVad(VoiceActivity):

@@ -46,6 +46,7 @@ from nestor_satellite import (
     TokenStore,
     VoiceActivity,
     WakeEngines,
+    WakeSpec,
     WakeWord,
     Waking,
     wire,
@@ -546,14 +547,8 @@ async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tm
             heard.append(("vad", len(pcm), sample_rate))
             return False
 
-    class Engines(WakeEngines):
-        def keywords(self, word: str) -> WakeWord:
-            return Word()
-
-        def model(self, word: str, path: Path) -> WakeWord:
-            raise NotImplementedError
-
-    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake=Engines(), wake_word="Richie",
+    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake=WakeEngines(lambda _spec: Word()),
+                       wake_word=WakeSpec("Richie"),
                        vad=Activity())  # 48 kHz  # fmt: skip
     async with running(device):
         async with asyncio.timeout(5):

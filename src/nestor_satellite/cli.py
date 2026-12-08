@@ -3,7 +3,7 @@
     nestor-satellite run --core http://nestor.local:8471 --room salon
     nestor-satellite run --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X" --room salon
     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
-    nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word "hey nestor"
+    nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word Richie --wake-variants Ritchie,Richi
     nestor-satellite run --core http://nestor.local:8471 --room bureau --enter-to-talk
 
 By default its microphone and speaker (`pip install 'nestor-satellite[voice,sounddevice]'`): useful on
@@ -39,7 +39,7 @@ from nestor_satellite.codes import InvalidEnrollment
 from nestor_satellite.i18n import Messages
 from nestor_satellite.pairing import PairingFailed, TokenStore
 from nestor_satellite.protocol import Device, Manifest, ProtocolError
-from nestor_satellite.wake import Waking
+from nestor_satellite.wake import WakeEngines, WakeSpec, Waking
 from nestor_satellite.wire import TYPED_MAX
 
 logger = logging.getLogger("nestor_satellite")
@@ -84,13 +84,23 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
     """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
-    default `wake_word`), `--keywords-model`, `--enter-to-talk`, `--input-device`, `--output-device`. `audio_options`
-    reads them."""
+    default `wake_word`), `--wake-variants`, `--wake-sensitivity`, `--keywords-model`, `--enter-to-talk`,
+    `--input-device`, `--output-device`. `audio_options` reads them."""
     default = f"{wake_word!r} by default" if wake_word else "none by default"
     parser.add_argument(
         "--wake-word",
         default=wake_word,
         help=f'wake on this word until Nestor gives the household\'s, e.g. "hey nestor" ({default}; the wake extra)',
+    )
+    parser.add_argument(
+        "--wake-variants",
+        help='other spellings of that word, separated by commas, e.g. "Ritchie,Richi"',
+    )
+    parser.add_argument(
+        "--wake-sensitivity",
+        type=float,
+        help="how easily that word wakes it, from 0 to 1: higher wakes more easily, and more often by mistake "
+        "(default: 0.5)",
     )
     parser.add_argument(
         "--keywords-model",
@@ -107,30 +117,43 @@ def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | Non
 def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     """The keyword arguments of `Satellite` for the arguments of `add_audio_arguments`: `source` and `sink` (the
     `sounddevice` extra), and with the `wake` extra installed `wake`, `vad` and the device's own `wake_word`: the
-    device then listens for the household's word. Raises `ValueError` for a missing folder, `RuntimeError` for a
-    missing extra."""
+    device then listens for the household's word. Raises `ValueError` for a missing folder or a word off its limits,
+    `RuntimeError` for a missing extra."""
+    own = _own_word(args)
     from nestor_satellite.devices import Microphone, Speaker
 
     options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
                                "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
     try:
-        from nestor_satellite.detectors import Engines, SileroVad
+        from nestor_satellite.detectors import Keywords, SileroVad
     except ImportError as error:
-        if args.wake_word or args.keywords_model:
+        if own is not None or args.keywords_model:
             raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
         return options
     keywords = Path(args.keywords_model) if args.keywords_model else None
     if keywords is not None and not keywords.is_dir():
         raise ValueError(f"--keywords-model: no folder {keywords}")
-    return options | {"wake": Engines(keywords_model=keywords), "vad": SileroVad(), "wake_word": args.wake_word}
+    return options | {"wake": WakeEngines(Keywords(keywords)), "vad": SileroVad(), "wake_word": own}
+
+
+def _own_word(args: argparse.Namespace) -> WakeSpec | None:
+    """The device's own word from `--wake-word`, `--wake-variants` and `--wake-sensitivity`."""
+    if not args.wake_word:
+        if args.wake_variants or args.wake_sensitivity is not None:
+            raise ValueError("--wake-variants and --wake-sensitivity go with --wake-word")
+        return None
+    variants = tuple(dict.fromkeys(v.strip() for v in (args.wake_variants or "").split(",") if v.strip()))
+    sensitivity = 0.5 if args.wake_sensitivity is None else args.wake_sensitivity
+    return WakeSpec(args.wake_word, variants, sensitivity)
 
 
 def build(args: argparse.Namespace) -> Satellite:
     options: dict[str, Any] = {}
-    if not args.voice and (args.wake_word or args.keywords_model or args.enter_to_talk):
-        raise ValueError(
-            "waking opens the microphone: --wake-word, --keywords-model and --enter-to-talk need the voice"
-        )
+    waking = (args.wake_word, args.wake_variants, args.wake_sensitivity is not None, args.keywords_model,
+              args.enter_to_talk)  # fmt: skip
+    if not args.voice and any(waking):
+        raise ValueError("waking opens the microphone: the --wake-* options, --keywords-model and --enter-to-talk "
+                         "need the voice")  # fmt: skip
     if args.voice:
         options |= audio_options(args)
     if args.text:

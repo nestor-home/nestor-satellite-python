@@ -56,7 +56,7 @@ from nestor_satellite.protocol import (
 )
 from nestor_satellite.pypi import PypiUpdater, UpdateFailed
 from nestor_satellite.update import Updater
-from nestor_satellite.wake import Detection, VoiceActivity, WakeEngines, WakeWord, Waking
+from nestor_satellite.wake import Detection, ModelFile, VoiceActivity, WakeEngines, WakeSpec, WakeWord, Waking
 
 __all__ = [
     "AUDIO_CAPTURE",
@@ -91,6 +91,7 @@ __all__ = [
     "Frame",
     "InvalidEnrollment",
     "Manifest",
+    "ModelFile",
     "OpenCvCamera",
     "PairingFailed",
     "PairingMethod",
@@ -113,6 +114,7 @@ __all__ = [
     "WakeBy",
     "WakeEngine",
     "WakeEngines",
+    "WakeSpec",
     "WakeWord",
     "Waking",
     "normalize_enrollment_code",
