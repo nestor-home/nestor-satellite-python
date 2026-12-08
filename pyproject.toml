@@ -31,9 +31,9 @@ classifiers = [
 
 [project.optional-dependencies]
 # Audio over WebRTC (aiortc, with PyAV): a microphone, a speaker, and the device code said aloud.
-voice = ["aiortc>=1.15"]
+voice = ["aiortc>=1.17.1"]
 # A camera filmed over WebRTC in the sessions a person opens, and still pictures (aiortc, with PyAV).
-video = ["aiortc>=1.15"]
+video = ["aiortc>=1.17.1"]
 # A camera read through OpenCV (V4L2 on Linux). The Raspberry Pi camera (Picamera2) comes with the system instead.
 opencv = ["opencv-python-headless>=4.10"]
 # A wake word (microWakeWord) and voice activity (Silero VAD) heard on the device: `nestor_satellite.detectors`.
@@ -68,7 +68,7 @@ dev = [
     "ty==0.0.115",
     "jsonschema>=4.26.0",
     # The server, for its black-box conformance suite and its schemas. Tests only: the SDK never imports it.
-    "nestor-home[voice,media]==0.19.1",
+    "nestor-home[voice,media]==0.20.0",
     "segno==1.6.6",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",

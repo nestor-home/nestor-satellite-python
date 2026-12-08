@@ -13,6 +13,7 @@ from typing import Any
 
 import httpx
 import pytest
+from nestor.modules.satellites import SleepReason
 from nestor.modules.satellites import wire as server
 
 from nestor_satellite import (
@@ -471,17 +472,17 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             assert device.wake()
             assert (await link.next_of("observation.wake"))["payload"] == {"by": "manual"}
             assert await heard(session, loud=True), "awake: the room (W3)"
-            await link.send_raw("intent.sleep", {"reason": "answered"}, id="sleep-1")
+            await link.send(server.SleepIntent(reason=SleepReason.ANSWERED), id="sleep-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "sleep-1"}
             assert await heard(session, loud=False)
             assert not await heard(session, loud=True, frames=25), "asleep again (W4)"
-            await link.send_raw("intent.listen", {}, id="listen-1")
+            await link.send(server.ListenIntent(), id="listen-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "listen-1"}
             assert device.waking is Waking.ASLEEP, "the core said nothing aloud: it cannot open the microphone (W5)"
             core.voice.talking = True  # a question, played on the device
             await asyncio.sleep(0.5)
             core.voice.talking = False
-            await link.send_raw("intent.listen", {}, id="listen-2")
+            await link.send(server.ListenIntent(), id="listen-2")
             assert (await link.next_of("observation.wake"))["payload"] == {"by": "listen"}, "it confirms (W5)"
             assert await heard(session, loud=True), "right after its question, the core listens (W5)"
             assert device.cancel()
