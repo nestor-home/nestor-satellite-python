@@ -163,7 +163,7 @@ class WakeGate(AudioSource):
             except Exception as error:
                 failure = str(error) or type(error).__name__
                 delay = backoff.next()
-                logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=delay))
+                logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=round(delay, 2)))
                 await asyncio.sleep(delay)
 
     async def _listen(self) -> AsyncIterator[None]:

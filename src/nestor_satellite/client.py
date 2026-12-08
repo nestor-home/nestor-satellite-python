@@ -263,7 +263,7 @@ class Satellite:
                     if welcomed:
                         backoff.reset()
                     delay = backoff.next()
-                    seconds = round(delay, 1)
+                    seconds = round(delay, 2)
                     if failure is not None:
                         logger.warning("%s", self.messages("link-failed", error=failure, seconds=seconds))
                     elif closed is Close.OFF_CONTRACT:
@@ -503,7 +503,7 @@ class Satellite:
                 failure = str(error) or type(error).__name__
             delay = backoff.next()
             if failure is not None:
-                logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 1)))
+                logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))
             await asyncio.sleep(delay)
 
     def _unreachable(self) -> None:

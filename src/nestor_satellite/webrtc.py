@@ -94,13 +94,16 @@ class WebRtcAudio:
         started and closed with this connection (silence without one: the core's turn taking expects a stream);
         `sink`: where the core's voice is played (dropped without one)."""
         microphone = source or SilenceSource()
-        await microphone.start()  # a microphone that cannot open fails the offer before any connection
-        peer = _Peer(self._ice, lambda track: play(track, sink or _Drain(), on_played=on_played))
+        await microphone.start()  # a microphone that cannot open fails before any connection
+        peer = None
         try:
+            peer = _Peer(self._ice, lambda track: play(track, sink or _Drain(), on_played=on_played))
             peer.connection.addTrack(SourceTrack(microphone))
-            await peer.carry(http, f"/satellites/{device_id}/audio", token, {}, refused={401: TokenRefused})
+            if not await peer.carry(http, f"/satellites/{device_id}/audio", token, {}, refused={401: TokenRefused}):
+                raise ConnectionError("the audio connection never connected")  # the next try waits longer
         finally:
-            await peer.close()
+            if peer is not None:
+                await peer.close()
             await microphone.close()
 
 
@@ -124,20 +127,21 @@ class WebRtcMedia:
         """Connect for `session` and carry it until the connection fails or closes (returns), or is cancelled.
         `video`: the camera's track; `source` and `sink` together, for a call: the microphone, opened for this
         session only, and the speaker the core's audio is played on."""
-        calling = source is not None and sink is not None
         peer = _Peer(self._ice, lambda track: play(track, sink) if track.kind == "audio" and sink is not None else None)
+        speaking = None  # the call's microphone, once it opened
         try:
             if video is not None:
                 peer.connection.addTrack(video)
-            if calling:
+            if source is not None and sink is not None:
                 await source.start()
+                speaking = source
                 peer.connection.addTrack(SourceTrack(source))  # sendrecv: the core's audio comes back on it
             refused = {401: SessionRefused, 403: SessionRefused}
             await peer.carry(http, f"/satellites/{device_id}/media", token, {"session": session}, refused=refused)
         finally:
             await peer.close()
-            if calling:
-                await source.close()
+            if speaking is not None:
+                await speaking.close()
 
 
 class _Peer:
@@ -147,6 +151,7 @@ class _Peer:
     def __init__(self, ice: list[RTCIceServer], player: Callable[[MediaStreamTrack], Awaitable[None] | None]) -> None:
         self.connection = RTCPeerConnection(RTCConfiguration(iceServers=ice))
         self._ended = asyncio.Event()
+        self._connected = False
         self._players: set[asyncio.Future[None]] = set()
 
         @self.connection.on("track")
@@ -156,7 +161,9 @@ class _Peer:
 
         @self.connection.on("connectionstatechange")
         def state() -> None:
-            if self.connection.connectionState in {"failed", "closed"}:
+            if self.connection.connectionState == "connected":
+                self._connected = True
+            elif self.connection.connectionState in {"failed", "closed"}:
                 self._ended.set()
 
     async def carry(
@@ -167,8 +174,9 @@ class _Peer:
         body: dict[str, str],
         *,
         refused: Mapping[int, type[Exception]],
-    ) -> None:
-        """Offer at `path` with `body`; `refused` names what an answer's status means the core will not connect."""
+    ) -> bool:
+        """Offer at `path` with `body` and hold the connection until it ends; `refused` names what an answer's status
+        means the core will not connect. Whether it ever connected."""
         await self.connection.setLocalDescription(await self.connection.createOffer())
         local = self.connection.localDescription
         response = await http.post(
@@ -179,6 +187,7 @@ class _Peer:
         answer = response.raise_for_status().json()
         await self.connection.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
         await self._ended.wait()
+        return self._connected
 
     async def close(self) -> None:
         await self.connection.close()
