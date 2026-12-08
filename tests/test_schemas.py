@@ -101,7 +101,7 @@ def test_what_listens_for_the_households_word_follows_the_schema(message: dict[s
 @pytest.mark.parametrize(
     ("message_type", "payload", "expected"),
     [("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
-                  "wake": {"word": "Richie", "model": {"sha256": "0f" * 32, "size": 7, "format": "livekit-wakeword"}}},
+                  "wake": {"word": "Richie", "model": {"sha256": "0f" * 32, "size": 7, "format": "openwakeword"}}},
       wire.Welcome("d", "salon", frozenset({"audio.capture"}), wake=wire.WakeSetting("Richie",
                                                                                     wire.WakeModel("0f" * 32, 7)))),
      ("intent.wake_word", {"word": "Nestor", "model": None}, wire.WakeWordIntent(wire.WakeSetting("Nestor")))],

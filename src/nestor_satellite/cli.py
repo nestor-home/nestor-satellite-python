@@ -84,15 +84,14 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
     """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
-    default `wake_word`), `--wake-model`, `--keywords-model`, `--enter-to-talk`, `--input-device`, `--output-device`.
-    `audio_options` reads them."""
+    default `wake_word`), `--keywords-model`, `--enter-to-talk`, `--input-device`, `--output-device`. `audio_options`
+    reads them."""
     default = f"{wake_word!r} by default" if wake_word else "none by default"
     parser.add_argument(
         "--wake-word",
         default=wake_word,
         help=f'wake on this word until Nestor gives the household\'s, e.g. "hey nestor" ({default}; the wake extra)',
     )
-    parser.add_argument("--wake-model", help="a livekit-wakeword model (.onnx) trained for --wake-word")
     parser.add_argument(
         "--keywords-model",
         help="the folder of a sherpa-onnx keyword spotting model, to spot any word (default: an English one, "
@@ -107,11 +106,9 @@ def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | Non
 
 def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     """The keyword arguments of `Satellite` for the arguments of `add_audio_arguments`: `source` and `sink` (the
-    `sounddevice` extra), and with the `wake` extra installed `wake`, `vad` and the device's own `wake_word` and
-    `wake_model`: the device then listens for the household's word. Raises `ValueError` for arguments that do not go
-    together, `RuntimeError` for a missing extra."""
-    if args.wake_model and not args.wake_word:
-        raise ValueError("--wake-model is trained for a word: give it with --wake-word")
+    `sounddevice` extra), and with the `wake` extra installed `wake`, `vad` and the device's own `wake_word`: the
+    device then listens for the household's word. Raises `ValueError` for a missing folder, `RuntimeError` for a
+    missing extra."""
     from nestor_satellite.devices import Microphone, Speaker
 
     options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
@@ -119,22 +116,20 @@ def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     try:
         from nestor_satellite.detectors import Engines, SileroVad
     except ImportError as error:
-        if args.wake_word or args.wake_model or args.keywords_model:
+        if args.wake_word or args.keywords_model:
             raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
         return options
     keywords = Path(args.keywords_model) if args.keywords_model else None
     if keywords is not None and not keywords.is_dir():
         raise ValueError(f"--keywords-model: no folder {keywords}")
-    return options | {"wake": Engines(keywords_model=keywords), "vad": SileroVad(), "wake_word": args.wake_word,
-                      "wake_model": args.wake_model}  # fmt: skip
+    return options | {"wake": Engines(keywords_model=keywords), "vad": SileroVad(), "wake_word": args.wake_word}
 
 
 def build(args: argparse.Namespace) -> Satellite:
     options: dict[str, Any] = {}
-    if not args.voice and (args.wake_word or args.wake_model or args.keywords_model or args.enter_to_talk):
+    if not args.voice and (args.wake_word or args.keywords_model or args.enter_to_talk):
         raise ValueError(
-            "waking opens the microphone: --wake-word, --wake-model, --keywords-model and --enter-to-talk need "
-            "the voice"
+            "waking opens the microphone: --wake-word, --keywords-model and --enter-to-talk need the voice"
         )
     if args.voice:
         options |= audio_options(args)

@@ -36,11 +36,10 @@ voice = ["aiortc>=1.17.1"]
 video = ["aiortc>=1.17.1"]
 # A camera read through OpenCV (V4L2 on Linux). The Raspberry Pi camera (Picamera2) comes with the system instead.
 opencv = ["opencv-python-headless>=4.10"]
-# The household's wake word (sherpa-onnx keyword spotting, livekit-wakeword models) and voice activity (Silero VAD),
+# The household's wake word (sherpa-onnx keyword spotting) and voice activity (Silero VAD),
 # heard on the device: `nestor_satellite.detectors`.
 wake = [
     "av>=14",
-    "livekit-wakeword>=2.1.4",
     "numpy>=1.26",
     "pysilero-vad>=3.4.1",
     "sherpa-onnx>=2.0.3",

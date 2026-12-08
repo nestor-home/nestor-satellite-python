@@ -227,13 +227,11 @@ async def test_an_update_from_nestor_keeps_what_the_command_runs_with(
 def test_the_wake_options_go_together_and_with_the_voice(tmp_path: Path) -> None:
     common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t")]
     (tmp_path / "kws").mkdir()
-    own = cli.build(cli.parse([*common, "--wake-word", "Richie", "--wake-model", str(tmp_path / "richie.onnx"),
-                               "--keywords-model", str(tmp_path / "kws")]))  # fmt: skip
+    own = cli.build(cli.parse([*common, "--wake-word", "Richie", "--keywords-model", str(tmp_path / "kws")]))
     assert own.hears_words
     for flags, error in (
         (["--no-voice", "--text", "--enter-to-talk"], "need the voice"),
         (["--no-voice", "--text", "--wake-word", "Richie"], "need the voice"),
-        (["--wake-model", str(tmp_path / "richie.onnx")], "give it with --wake-word"),
         (["--keywords-model", str(tmp_path / "missing")], "no folder"),
     ):
         with pytest.raises(ValueError, match=error):
@@ -320,8 +318,6 @@ def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
     robot = satellite(["--input-device", "2"], wake_word="Reachy")
     assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
     assert robot.hears_words
-    with pytest.raises(ValueError, match="give it with --wake-word"):
-        satellite(["--wake-model", "reachy.onnx"], wake_word=None)
     without_the_wake_extra(monkeypatch)
     assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
 

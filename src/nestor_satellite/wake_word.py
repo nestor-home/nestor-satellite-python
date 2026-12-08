@@ -8,7 +8,7 @@ checked or loaded, the device spots the same word by keywords and says why. With
 listens for no word and says so (`engine: none`).
 
 Before the core gives a word (not yet paired, or a core that does not give one), the device listens for its own:
-`--wake-word`, and `--wake-model` trained for it. Once the core gives one, the core's wins.
+`--wake-word`. Once the core gives one, the core's wins.
 """
 
 import asyncio
@@ -38,7 +38,7 @@ class Listening:
     """What the device listens with, for which word and model."""
 
     word: str | None
-    model: str | None  # the model's digest, or its path when the device was given a file
+    model: str | None  # the model's digest
     engine: WakeEngine
     error: str | None = None
 
@@ -53,9 +53,9 @@ class WakeWords:
         self._applying: asyncio.Task[None] | None = None
         self._given = False  # the core gave a word: the device's own no longer applies
 
-    def local(self, word: str, model: Path | None = None) -> None:
-        """The device's own word and model, until the core gives one."""
-        self._start(self._local(word, model))
+    def local(self, word: str) -> None:
+        """The device's own word, until the core gives one."""
+        self._start(self._local(word))
 
     def given(self, setting: wire.WakeSetting, http: httpx.AsyncClient, url: str, token: str, report: Report) -> None:
         """The core's word (`url`: where its model is fetched from, by digest). Reported once applied."""
@@ -72,8 +72,8 @@ class WakeWords:
             self._applying.cancel()  # a newer word: the older one is never applied
         self._applying = asyncio.create_task(applying)
 
-    async def _local(self, word: str, model: Path | None) -> None:
-        listening = await self._build(word, str(model) if model else None, (lambda: _ready(model)) if model else None)
+    async def _local(self, word: str) -> None:
+        listening = await self._build(word, None, None)
         if not self._given:
             self._apply(listening, word, None)
 
@@ -150,12 +150,6 @@ class WakeWords:
             finally:
                 received.unlink(missing_ok=True)
         return path
-
-
-async def _ready(model: Path) -> Path:
-    if not model.is_file():
-        raise ValueError(f"no wake word model at {model}")
-    return model
 
 
 def _sha256(path: Path) -> str:

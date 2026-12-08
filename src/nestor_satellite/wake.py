@@ -91,7 +91,7 @@ class WakeEngines(ABC):
 
     @abstractmethod
     def model(self, word: str, path: Path) -> WakeWord:
-        """`word`, heard by the livekit-wakeword model at `path` (a checked ONNX file)."""
+        """`word`, heard by the model at `path`, in openWakeWord's format (a checked ONNX file)."""
 
 
 def cache_dir() -> Path:

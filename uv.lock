@@ -1025,19 +1025,6 @@ wheels = [
 ]
 
 [[package]]
-name = "livekit-wakeword"
-version = "2.1.4"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "numpy" },
-    { name = "onnxruntime" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/98/09/e35f9b8d6e07a1221fa9633e6e923b3004076be42a59a19f7af123f833fb/livekit_wakeword-2.1.4.tar.gz", hash = "sha256:ca62adfd0a1dc76f95f8f63aaf214b0b039ef6d63a63e48ca84161efd7a8f6df", size = 58428, upload-time = "2026-12-01T08:20:40.663Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e5/71/ca05fde656f3be893d42732a2e4d72fe2d073996ecc754b09e4d7bb8349d/livekit_wakeword-2.1.4-py3-none-any.whl", hash = "sha256:02eeeab882d60c87210f770b44f4c51845e93635b6f6e400e63eec95a979c50b", size = 68322, upload-time = "2026-12-01T08:20:39.379Z" },
-]
-
-[[package]]
 name = "loguru"
 version = "0.7.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1329,7 +1316,6 @@ voice = [
 ]
 wake = [
     { name = "av" },
-    { name = "livekit-wakeword" },
     { name = "numpy" },
     { name = "pysilero-vad" },
     { name = "sherpa-onnx" },
@@ -1358,7 +1344,6 @@ requires-dist = [
     { name = "av", marker = "extra == 'wake'", specifier = ">=14" },
     { name = "fluent-runtime", specifier = ">=0.4.0" },
     { name = "httpx", specifier = ">=0.28.1" },
-    { name = "livekit-wakeword", marker = "extra == 'wake'", specifier = ">=2.1.4" },
     { name = "numpy", marker = "extra == 'wake'", specifier = ">=1.26" },
     { name = "opencv-python-headless", marker = "extra == 'opencv'", specifier = ">=4.10" },
     { name = "packaging", specifier = ">=24" },

@@ -6,13 +6,12 @@
   word is spelled in its English pieces, accents dropped ("Zoé" is heard as "Zoe"), and a name far from English may be
   missed or heard too often. It is downloaded once from sherpa-onnx's GitHub releases, checked against its SHA-256 and
   kept in the cache (`keywords_model`). Another keyword spotting model of sherpa-onnx with English pieces is a folder.
-- `ModelWakeWord`: a model trained for one word by livekit-wakeword (https://github.com/livekit/livekit-wakeword,
-  Apache-2.0), an ONNX file: fewer false wakes.
 - `SileroVad`: Silero VAD (https://github.com/snakers4/silero-vad, MIT), run by pysilero-vad (MIT).
 
-All read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. `Engines`
-builds the first two for the household's word (`WakeEngines`); each runs ONNX Runtime, loaded only once a word is
-listened for.
+Both read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. `Engines`
+builds what listens for the household's word (`WakeEngines`): by keywords, sherpa-onnx loaded only once a word is
+listened for. It loads no model trained for a word yet (no runtime for one with a permissive frontend): the device
+says so, and spots the word by keywords.
 """
 
 import hashlib
@@ -28,6 +27,7 @@ from pysilero_vad import SileroVoiceActivityDetector
 
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeEngines, WakeWord, cache_dir
+from nestor_satellite.wire import MODEL_FORMAT
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ def keywords_model(cache: Path | None = None) -> Path:
     folder.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder.parent) as work:
         archive = Path(work) / "model.tar.bz2"
-        logger.info("downloading the keyword spotting model %s", KEYWORDS_URL)
+        logger.info("downloading %s", KEYWORDS_URL)
         digest = hashlib.sha256()
         with httpx.stream("GET", KEYWORDS_URL, follow_redirects=True, timeout=60) as response, archive.open("wb") as f:
             response.raise_for_status()
@@ -139,39 +139,8 @@ def _part(folder: Path, part: str) -> str:
     return str(found[0])
 
 
-class ModelWakeWord(WakeWord):
-    """A word heard by a livekit-wakeword model trained for it."""
-
-    # Measured on livekit-wakeword's own recording of "Hey LiveKit": heard 0.04 s after the word ends (80 ms steps).
-    delay_s = 0.3
-    threshold = 0.5  # livekit-wakeword's: calibrated to about one false wake every two hours
-
-    def __init__(self, word: str, path: Path) -> None:
-        """`word` as people say it; `path`: the model trained for it (`.onnx`)."""
-        from livekit.wakeword import WakeWordModel
-
-        self.word = word
-        try:
-            self._model = WakeWordModel([path])
-        except (FileNotFoundError, ValueError) as error:
-            raise ValueError(str(error)) from None
-        self._down = Resampler(DETECTION_RATE)
-
-    def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
-        scores = self._model.predict(np.frombuffer(self._down(pcm, sample_rate), np.int16))
-        score = max(scores.values(), default=0.0)
-        if score < self.threshold:
-            return None
-        self._model.reset()
-        return Detection(self.word, min(score, 1.0))
-
-    def reset(self) -> None:
-        self._model.reset()
-        self._down = Resampler(DETECTION_RATE)
-
-
 class Engines(WakeEngines):
-    """Keyword spotting by sherpa-onnx, models by livekit-wakeword."""
+    """Keyword spotting by sherpa-onnx; no model trained for a word."""
 
     def __init__(self, *, keywords_model: Path | None = None, cache: Path | None = None) -> None:
         """`keywords_model`: the folder of a sherpa-onnx keyword spotting model; by default `KEYWORDS_MODEL`,
@@ -184,7 +153,7 @@ class Engines(WakeEngines):
         return KeywordWakeWord(word, self._folder)
 
     def model(self, word: str, path: Path) -> WakeWord:
-        return ModelWakeWord(word, path)
+        raise ValueError(f"this device cannot load {MODEL_FORMAT} models")
 
 
 class SileroVad(VoiceActivity):

@@ -42,8 +42,7 @@ src/nestor_satellite/
 ├── backoff.py    Backoff: the growing delay before trying again (link, audio connection, microphone)
 ├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
 │                 and the detectors (the microphone resampled once for both)
-├── detectors.py  KeywordWakeWord (sherpa-onnx), ModelWakeWord (livekit-wakeword), Engines, SileroVad (pysilero-vad):
-│                 the `wake` extra
+├── detectors.py  KeywordWakeWord (sherpa-onnx), Engines, SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)

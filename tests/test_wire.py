@@ -127,7 +127,7 @@ def test_a_wake_off_contract_is_refused_before_it_is_sent(by: WakeBy, word: Any,
 
 
 DIGEST = "ab" * 32
-MODEL = {"sha256": DIGEST, "size": 2_400_000, "format": "livekit-wakeword"}
+MODEL = {"sha256": DIGEST, "size": 2_400_000, "format": "openwakeword"}
 
 
 def test_the_households_word_comes_with_the_welcome_and_when_it_changes() -> None:
@@ -144,7 +144,7 @@ def test_the_households_word_comes_with_the_welcome_and_when_it_changes() -> Non
     "payload",
     [{"word": "", "model": None}, {"word": "x" * 65, "model": None}, {"word": "Richie"},
      {"word": "Richie", "model": MODEL | {"sha256": "AB" * 32}}, {"word": "Richie", "model": MODEL | {"size": 0}},
-     {"word": "Richie", "model": MODEL | {"format": "microwakeword"}}],
+     {"word": "Richie", "model": MODEL | {"format": "livekit-wakeword"}}],
     ids=["an empty word", "a word too long", "no model said", "a digest in capitals", "an empty model",
          "another format"],
 )  # fmt: skip

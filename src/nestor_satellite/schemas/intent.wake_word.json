@@ -42,7 +42,7 @@
                   "minimum": 1
                 },
                 "format": {
-                  "const": "livekit-wakeword"
+                  "const": "openwakeword"
                 }
               },
               "required": [

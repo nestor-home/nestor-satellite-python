@@ -24,7 +24,7 @@ WORD_MAX = 64  # characters of a wake word
 SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snapshot`): about 3 MB of JPEG
 NOTES_MAX = 512  # characters of the address of an update's notes
 WAKE_ERROR_MAX = 500  # characters of why the household's wake word model could not be used
-MODEL_FORMAT = "livekit-wakeword"  # the only wake word model format
+MODEL_FORMAT = "openwakeword"  # the only wake word model format: a classifier on openWakeWord's embeddings
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 
 

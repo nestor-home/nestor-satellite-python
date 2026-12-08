@@ -1,5 +1,5 @@
-"""The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE, and livekit-wakeword's recordings, see
-`downloads`), as a 48 kHz microphone gives it."""
+"""The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE), as a 48 kHz microphone gives it. The
+keyword spotting model is the SDK's default one, downloaded the way a satellite does."""
 
 import asyncio
 import wave
@@ -9,12 +9,10 @@ from pathlib import Path
 import pytest
 
 from nestor_satellite import AudioSource, Detection, WakeWord, detectors
-from nestor_satellite.detectors import Engines, KeywordWakeWord, ModelWakeWord, SileroVad, keywords_model, spell
+from nestor_satellite.detectors import Engines, KeywordWakeWord, SileroVad, keywords_model, spell
 from nestor_satellite.i18n import Messages
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, WakeGate
-
-from .downloads import HEY_LIVEKIT, LIVEKIT, NOT_SAID, SAID, fetched
 
 AUDIO = Path(__file__).parent / "audio"
 FRAME = 960 * 2  # 20 ms at 48 kHz
@@ -71,7 +69,8 @@ def test_a_word_is_spelled_without_its_accents_and_one_it_cannot_spell_is_refuse
 def test_a_downloaded_keyword_spotting_model_that_is_not_the_expected_one_is_never_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(detectors, "KEYWORDS_URL", f"{LIVEKIT}/{NOT_SAID[0]}")  # 64 kB: any other file
+    other = "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/8ae312c41df3511fee4c730dc4a59e45a3a6b818/LICENSE"
+    monkeypatch.setattr(detectors, "KEYWORDS_URL", other)  # 11 kB: any other file
     with pytest.raises(ValueError, match="not the expected model"):
         keywords_model(tmp_path)
     monkeypatch.setattr(detectors, "KEYWORDS_SIZE", 1000)
@@ -80,34 +79,11 @@ def test_a_downloaded_keyword_spotting_model_that_is_not_the_expected_one_is_nev
     assert list(tmp_path.iterdir()) == []
 
 
-def test_the_engines_build_a_word_by_keywords_and_by_its_model() -> None:
+def test_the_engines_spot_a_word_by_keywords_and_say_they_load_no_model(tmp_path: Path) -> None:
     engines = Engines()  # the default keyword spotting model, from the SDK's cache
     assert heard(engines.keywords("Hey Jarvis"), recorded("hey-jarvis-lights.wav"))
-    assert heard(engines.model("Hey LiveKit", fetched(HEY_LIVEKIT)), recorded(str(fetched(SAID))))
-
-
-def test_a_folder_that_is_no_keyword_spotting_model_is_refused(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="not a keyword spotting model"):
-        KeywordWakeWord("Nestor", tmp_path)
-
-
-def test_the_word_a_model_was_trained_for_wakes_it_and_other_speech_does_not() -> None:
-    model = fetched(HEY_LIVEKIT)
-    said, not_said = (recorded(str(fetched(clip))) for clip in (SAID, NOT_SAID))
-    word = ModelWakeWord("Hey LiveKit", model)
-    [(at, found)] = heard(word, said)
-    end = max(i for i, pcm in enumerate(said) if loud(pcm)) + 1  # "Hey LiveKit" alone
-    assert end <= at <= end + ModelWakeWord.delay_s / 0.02, "within its delay"
-    assert found.word == "Hey LiveKit" and ModelWakeWord.threshold <= found.score <= 1
-    word.reset()
-    assert not heard(word, not_said)
-
-
-def test_a_file_that_is_no_wake_word_model_is_refused(tmp_path: Path) -> None:
-    (tmp_path / "model.onnx").write_bytes(b"not a model")
-    for path in (tmp_path / "model.onnx", tmp_path / "missing.onnx"):
-        with pytest.raises(ValueError):
-            ModelWakeWord("Nestor", path)
+    with pytest.raises(ValueError, match="this device cannot load openwakeword models"):
+        engines.model("Hey Jarvis", tmp_path / "hey_jarvis.onnx")
 
 
 def test_silero_tells_speech_from_silence() -> None:

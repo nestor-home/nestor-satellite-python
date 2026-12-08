@@ -122,7 +122,6 @@ class Satellite:
         sink: AudioSink | None = None,
         wake: WakeEngines | None = None,
         wake_word: str | None = None,
-        wake_model: str | Path | None = None,
         vad: VoiceActivity | None = None,
         display: Display | None = None,
         voice: Voice | None = None,
@@ -151,8 +150,7 @@ class Satellite:
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`nestor_satellite.detectors.Engines` and
         `SileroVad`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word the core gives
-        (W7); before it gives one, the device's own `wake_word`, heard by the livekit-wakeword model `wake_model`
-        trained for it when given, else by keywords. `vad` also reports when people speak while it sleeps
+        (W7); before it gives one, the device's own `wake_word`. `vad` also reports when people speak while it sleeps
         (`audio.speech_activity`) and lets the stream catch up after the word: without it, what was heard since the
         word stays as latency.
         `wake()` and `cancel()` are called on the event loop: from a button's thread, through
@@ -181,8 +179,6 @@ class Satellite:
             raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
         if wake_word is not None and wake is None:
             raise ValueError("a wake word is heard by engines: give them (wake)")
-        if wake_model is not None and wake_word is None:
-            raise ValueError("a wake word model is trained for a word: give the word (wake_word)")
         env = os.environ if environ is None else environ
         self.messages = Messages(locale, env)
         provisioned = self._provisioned(enrollment, env)
@@ -229,7 +225,7 @@ class Satellite:
             if self._gate is not None
             else None
         )
-        self._own_word = (wake_word, Path(wake_model) if wake_model is not None else None)
+        self._own_word = wake_word
         self._camera = camera
         self._on_media = on_media
         self.updates = (
@@ -263,9 +259,8 @@ class Satellite:
         backoff = Backoff(self._backoff)
         watching = asyncio.create_task(self.updates.watch()) if self.updates is not None else None
         hearing = asyncio.create_task(self._gate.run(self._backoff)) if self._gate is not None else None
-        word, model = self._own_word
-        if self._words is not None and word is not None:
-            self._words.local(word, model)
+        if self._words is not None and self._own_word is not None:
+            self._words.local(self._own_word)
         try:
             async with httpx.AsyncClient(base_url=self.core, timeout=10, transport=self._transport) as http:
                 while True:
