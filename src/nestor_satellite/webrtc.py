@@ -39,20 +39,21 @@ class SourceTrack(MediaStreamTrack):
     def __init__(self, source: AudioSource) -> None:
         super().__init__()
         self._source = source
+        self._rate = source.sample_rate
+        self._time_base = fractions.Fraction(1, self._rate)
         self._samples = 0
         self._started: float | None = None
 
     async def recv(self) -> AudioFrame:
         if self.readyState != "live":
             raise MediaStreamError
-        rate = self._source.sample_rate
         if self._started is None:
             self._started = time.monotonic()
-        elif (wait := self._started + self._samples / rate - time.monotonic()) > 0:
+        elif (wait := self._started + self._samples / self._rate - time.monotonic()) > 0:
             await asyncio.sleep(wait)
         pcm = await self._source.read()
-        out = frame(pcm, rate)
-        out.pts, out.time_base = self._samples, fractions.Fraction(1, rate)
+        out = frame(pcm, self._rate)
+        out.pts, out.time_base = self._samples, self._time_base
         self._samples += len(pcm) // 2
         return out
 
