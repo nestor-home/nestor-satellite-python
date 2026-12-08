@@ -23,6 +23,7 @@ from nestor_satellite import (
     PairingMethod,
     UpdateState,
     WakeBy,
+    WakeEngine,
     wire,
 )
 
@@ -84,6 +85,34 @@ def _validator(name: str) -> Any:
 def test_what_the_sdk_sends_follows_the_schema_and_the_server_reads_it(message: dict[str, Any]) -> None:
     _validator(f"{message['type']}.json").validate(message)
     assert server.decode(json.loads(json.dumps(message))).message.message_type == message["type"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [wire.wake_word("Richie", WakeEngine.KEYWORDS), wire.wake_word("Richie", WakeEngine.KEYWORDS, "a 404"),
+     wire.wake_word("Richie", WakeEngine.MODEL), wire.wake_word("Richie", WakeEngine.NONE)],
+    ids=["keywords", "keywords, the model failing", "model", "none"],
+)  # fmt: skip
+def test_what_listens_for_the_households_word_follows_the_schema(message: dict[str, Any]) -> None:
+    """The published server does not read `observation.wake_word` yet: its schema is the core's of the next release."""
+    _validator("observation.wake_word.json").validate(message)
+
+
+@pytest.mark.parametrize(
+    ("message_type", "payload", "expected"),
+    [("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
+                  "wake": {"word": "Richie", "model": {"sha256": "0f" * 32, "size": 7, "format": "livekit-wakeword"}}},
+      wire.Welcome("d", "salon", frozenset({"audio.capture"}), wake=wire.WakeSetting("Richie",
+                                                                                    wire.WakeModel("0f" * 32, 7)))),
+     ("intent.wake_word", {"word": "Nestor", "model": None}, wire.WakeWordIntent(wire.WakeSetting("Nestor")))],
+    ids=["welcome with the household's word", "a new word"],
+)  # fmt: skip
+def test_the_sdk_reads_the_households_word_as_the_schema_gives_it(
+    message_type: str, payload: dict[str, Any], expected: object
+) -> None:
+    data = {"type": message_type, "id": "m-1", "at": "2026-12-08T12:00:00+00:00", "payload": payload}
+    _validator(f"{message_type}.json").validate(data)
+    assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(

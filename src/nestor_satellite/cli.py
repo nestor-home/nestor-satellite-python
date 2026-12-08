@@ -3,13 +3,14 @@
     nestor-satellite run --core http://nestor.local:8471 --room salon
     nestor-satellite run --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X" --room salon
     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
-    nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word hey_jarvis
+    nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word "hey nestor"
     nestor-satellite run --core http://nestor.local:8471 --room bureau --enter-to-talk
 
 By default its microphone and speaker (`pip install 'nestor-satellite[voice,sounddevice]'`): useful on
-a Raspberry Pi with a USB speakerphone. Its microphone goes to Nestor only once woken: by its word with
-`--wake-word` (`pip install 'nestor-satellite[wake]'`), or by Enter with `--enter-to-talk` (an empty line wakes it,
-another cuts it off); with neither, only right after a question Nestor asks aloud. With `--text`, each line typed
+a Raspberry Pi with a USB speakerphone. Its microphone goes to Nestor only once woken: by the household's word, which
+Nestor gives, heard on the device (`pip install 'nestor-satellite[wake]'`; `--wake-word` until Nestor gives one), or by
+Enter with `--enter-to-talk` (an empty line wakes it, another cuts it off); with neither, only right after a question
+Nestor asks aloud. With `--text`, each line typed
 on its standard input is sent to Nestor and the answers are printed; `--no-voice` leaves the microphone and speaker
 out. Give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or type in
 Nestor the pairing code it says on its speaker (and logs); with `--camera`, show it the QR code of a
@@ -29,6 +30,7 @@ import socket
 import sys
 import threading
 from collections.abc import Awaitable, Sequence
+from pathlib import Path
 from typing import Any
 
 from nestor_satellite.body import Body
@@ -82,16 +84,20 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 
 def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
     """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
-    default `wake_word`), `--wake-threshold`, `--enter-to-talk`, `--input-device`, `--output-device`. `audio_options`
-    reads them."""
-    default = f"{wake_word} by default" if wake_word else "none by default"
+    default `wake_word`), `--wake-model`, `--keywords-model`, `--enter-to-talk`, `--input-device`, `--output-device`.
+    `audio_options` reads them."""
+    default = f"{wake_word!r} by default" if wake_word else "none by default"
     parser.add_argument(
         "--wake-word",
         default=wake_word,
-        help="wake on this word, heard on the device: hey_jarvis, okay_nabu, hey_mycroft, alexa, or a microWakeWord "
-        f"JSON file ({default}; needs the wake extra)",
+        help=f'wake on this word until Nestor gives the household\'s, e.g. "hey nestor" ({default}; the wake extra)',
     )
-    parser.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
+    parser.add_argument("--wake-model", help="a livekit-wakeword model (.onnx) trained for --wake-word")
+    parser.add_argument(
+        "--keywords-model",
+        help="the folder of a sherpa-onnx keyword spotting model, to spot any word (default: an English one, "
+        "downloaded once)",
+    )
     parser.add_argument(
         "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
     )
@@ -101,28 +107,34 @@ def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | Non
 
 def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     """The keyword arguments of `Satellite` for the arguments of `add_audio_arguments`: `source` and `sink` (the
-    `sounddevice` extra), and with a wake word `wake_word` and `vad` (the `wake` extra). Raises `ValueError` for
-    arguments that do not go together or an unknown word, `RuntimeError` for a missing extra."""
-    if args.wake_threshold is not None and not args.wake_word:
-        raise ValueError("--wake-threshold goes with --wake-word")
+    `sounddevice` extra), and with the `wake` extra installed `wake`, `vad` and the device's own `wake_word` and
+    `wake_model`: the device then listens for the household's word. Raises `ValueError` for arguments that do not go
+    together, `RuntimeError` for a missing extra."""
+    if args.wake_model and not args.wake_word:
+        raise ValueError("--wake-model is trained for a word: give it with --wake-word")
     from nestor_satellite.devices import Microphone, Speaker
 
     options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
                                "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
-    if args.wake_word:
-        try:
-            from nestor_satellite.detectors import MicroWakeWord, SileroVad
-        except ImportError as error:
+    try:
+        from nestor_satellite.detectors import Engines, SileroVad
+    except ImportError as error:
+        if args.wake_word or args.wake_model or args.keywords_model:
             raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
-        options |= {"wake_word": MicroWakeWord(args.wake_word, threshold=args.wake_threshold), "vad": SileroVad()}
-    return options
+        return options
+    keywords = Path(args.keywords_model) if args.keywords_model else None
+    if keywords is not None and not keywords.is_dir():
+        raise ValueError(f"--keywords-model: no folder {keywords}")
+    return options | {"wake": Engines(keywords_model=keywords), "vad": SileroVad(), "wake_word": args.wake_word,
+                      "wake_model": args.wake_model}  # fmt: skip
 
 
 def build(args: argparse.Namespace) -> Satellite:
     options: dict[str, Any] = {}
-    if not args.voice and (args.wake_word or args.wake_threshold is not None or args.enter_to_talk):
+    if not args.voice and (args.wake_word or args.wake_model or args.keywords_model or args.enter_to_talk):
         raise ValueError(
-            "waking opens the microphone: --wake-word, --wake-threshold and --enter-to-talk need the voice"
+            "waking opens the microphone: --wake-word, --wake-model, --keywords-model and --enter-to-talk need "
+            "the voice"
         )
     if args.voice:
         options |= audio_options(args)
@@ -134,7 +146,7 @@ def build(args: argparse.Namespace) -> Satellite:
         extras = []
         if args.voice:
             extras += ["voice", "sounddevice"]
-        if args.wake_word:
+        if "wake" in options:
             extras.append("wake")
         package = f"nestor-satellite[{','.join(extras)}]" if extras else "nestor-satellite"
         options["updater"] = PypiUpdater(package, module="nestor_satellite")
@@ -231,7 +243,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         satellite = build(args)
     except (InvalidEnrollment, ValueError, RuntimeError) as error:  # RuntimeError: a missing extra
         sys.exit(f"nestor-satellite: {error}")
-    if args.voice and not args.wake_word and not args.enter_to_talk:
+    if args.voice and not satellite.hears_words and not args.enter_to_talk:
         logger.warning("%s", satellite.messages("no-trigger"))
     with contextlib.suppress(KeyboardInterrupt):
         try:

@@ -69,6 +69,14 @@ class WakeBy(StrEnum):
     LISTEN = "listen"  # the core's `intent.listen`, accepted right after its voice played (W5)
 
 
+class WakeEngine(StrEnum):
+    """What listens for the household's word on the device (`observation.wake_word`, W7)."""
+
+    KEYWORDS = "keywords"  # open-vocabulary keyword spotting: any word, at once
+    MODEL = "model"  # a model trained for that very word: fewer false wakes
+    NONE = "none"  # nothing: it wakes by a person's action only
+
+
 class PairingMethod(StrEnum):
     """How a person can pair a device. The device declares those it supports; the person picks one."""
 

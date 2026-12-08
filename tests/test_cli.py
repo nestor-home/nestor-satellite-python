@@ -32,6 +32,11 @@ from nestor_satellite import (
 from nestor_satellite.i18n import Messages
 
 
+def without_the_wake_extra(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "sherpa_onnx", None)
+    monkeypatch.delitem(sys.modules, "nestor_satellite.detectors", raising=False)
+
+
 @pytest.fixture(autouse=True)
 def no_sound_card_and_no_pairing_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "sounddevice", SimpleNamespace())
@@ -59,7 +64,9 @@ def test_the_command_runs_a_microphone_and_speaker_satellite_in_its_room(tmp_pat
     )
     satellite = cli.build(args)  # fmt: skip
     assert satellite.core == "http://nestor.local:8471"
-    assert (satellite.manifest.device.room, satellite.manifest.names) == ("cuisine", {AUDIO_CAPTURE, AUDIO_PLAYBACK})
+    assert satellite.manifest.device.room == "cuisine"
+    assert satellite.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "the wake extra: people heard"
+    assert satellite.hears_words, "the household's word, once Nestor gives it"
     assert satellite.tokens.path == tmp_path / "t.json"
     assert satellite.manifest.pairing_methods == (PairingMethod.SPEECH, PairingMethod.PROVISIONING), "it says its code"
 
@@ -125,7 +132,7 @@ def test_a_satellite_that_cannot_be_paired_exits_with_an_error(monkeypatch: pyte
 
 @pytest.mark.parametrize(
     ("flags", "names"),
-    [(["--text"], {AUDIO_CAPTURE, AUDIO_PLAYBACK, TEXT_INPUT, TEXT_DISPLAY}),
+    [(["--text"], {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, TEXT_INPUT, TEXT_DISPLAY}),
      (["--text", "--no-voice"], {TEXT_INPUT, TEXT_DISPLAY}),
      (["--no-voice"], set())],
     ids=["voice and text", "text only", "neither"],
@@ -189,17 +196,19 @@ def test_a_managed_command_can_be_updated_from_nestor(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("flags", "extras"),
+    ("flags", "wake", "extras"),
     [
-        (["--text", "--no-voice"], ""),
-        ([], "[sounddevice,voice]"),
-        (["--wake-word", "hey_jarvis"], "[sounddevice,voice,wake]"),
+        (["--text", "--no-voice"], True, ""),
+        ([], False, "[sounddevice,voice]"),
+        ([], True, "[sounddevice,voice,wake]"),
     ],
-    ids=["in writing", "aloud", "with a wake word"],
+    ids=["in writing", "aloud", "aloud with a wake word"],
 )
 async def test_an_update_from_nestor_keeps_what_the_command_runs_with(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], extras: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], wake: bool, extras: str
 ) -> None:
+    if not wake:
+        without_the_wake_extra(monkeypatch)
     installed: list[str] = []
 
     async def pip(command: list[str], timeout_s: float) -> bool:
@@ -215,14 +224,20 @@ async def test_an_update_from_nestor_keeps_what_the_command_runs_with(
     assert installed[0] == f"nestor-satellite{extras}==99.0.0"
 
 
-def test_a_wake_word_brings_its_detectors_and_says_people_speak(tmp_path: Path) -> None:
+def test_the_wake_options_go_together_and_with_the_voice(tmp_path: Path) -> None:
     common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t")]
-    listening = cli.build(cli.parse([*common, "--wake-word", "hey_jarvis", "--wake-threshold", "0.9"]))
-    assert SPEECH_ACTIVITY in listening.manifest.names
-    with pytest.raises(ValueError, match="need the voice"):
-        cli.build(cli.parse([*common, "--no-voice", "--text", "--enter-to-talk"]))
-    with pytest.raises(ValueError, match="goes with --wake-word"):
-        cli.build(cli.parse([*common, "--enter-to-talk", "--wake-threshold", "0.8"]))
+    (tmp_path / "kws").mkdir()
+    own = cli.build(cli.parse([*common, "--wake-word", "Richie", "--wake-model", str(tmp_path / "richie.onnx"),
+                               "--keywords-model", str(tmp_path / "kws")]))  # fmt: skip
+    assert own.hears_words
+    for flags, error in (
+        (["--no-voice", "--text", "--enter-to-talk"], "need the voice"),
+        (["--no-voice", "--text", "--wake-word", "Richie"], "need the voice"),
+        (["--wake-model", str(tmp_path / "richie.onnx")], "give it with --wake-word"),
+        (["--keywords-model", str(tmp_path / "missing")], "no folder"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            cli.build(cli.parse([*common, *flags]))
 
 
 def test_a_satellite_nothing_wakes_says_so(
@@ -233,6 +248,9 @@ def test_a_satellite_nothing_wakes_says_so(
 
     monkeypatch.setattr(Satellite, "run", run)
     common = ["run", "--core", "http://h:8471", "--room", "salon", "--lang", "en", "--token-file", str(tmp_path / "t")]
+    cli.main(common)
+    assert "only right after a question" not in caplog.text, "it hears the household's word"
+    without_the_wake_extra(monkeypatch)
     cli.main(common)
     assert "only right after a question" in caplog.text
     caplog.clear()
@@ -274,10 +292,12 @@ async def test_enter_wakes_the_satellite_and_cuts_it_off_typed_text_still_goes(
 
 
 def test_a_wake_word_without_the_wake_extra_says_which_extra_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "pymicro_wakeword", None)
-    monkeypatch.delitem(sys.modules, "nestor_satellite.detectors", raising=False)
-    with pytest.raises(RuntimeError, match=r"nestor-satellite\[wake\]"):
-        cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon", "--wake-word", "hey_jarvis"]))
+    without_the_wake_extra(monkeypatch)
+    for flags in (["--wake-word", "Richie"], ["--keywords-model", "kws"]):
+        with pytest.raises(RuntimeError, match=r"nestor-satellite\[wake\]"):
+            cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon", *flags]))
+    plain = cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon"]))
+    assert (plain.hears_words, plain.manifest.names) == (False, {AUDIO_CAPTURE, AUDIO_PLAYBACK})
 
 
 def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -> None:
@@ -287,7 +307,9 @@ def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -
     assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute."]
 
 
-def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(tmp_path: Path) -> None:
+def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     def satellite(argv: list[str], wake_word: str | None) -> Satellite:
         parser = argparse.ArgumentParser(prog="my-robot")
         cli.add_audio_arguments(parser, wake_word=wake_word)
@@ -295,11 +317,13 @@ def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(tmp_path
         robot = Manifest(Device("robot", "robot", "salon"))
         return Satellite("http://n:8471", robot, tokens=TokenStore(tmp_path / "t"), environ={}, **options)
 
-    robot = satellite(["--input-device", "2", "--wake-threshold", "0.9"], wake_word="hey_jarvis")
+    robot = satellite(["--input-device", "2"], wake_word="Reachy")
     assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
+    assert robot.hears_words
+    with pytest.raises(ValueError, match="give it with --wake-word"):
+        satellite(["--wake-model", "reachy.onnx"], wake_word=None)
+    without_the_wake_extra(monkeypatch)
     assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
-    with pytest.raises(ValueError, match="goes with --wake-word"):
-        satellite(["--wake-threshold", "0.9"], wake_word=None)
 
 
 async def test_a_driver_that_wraps_the_satellite_is_served_with_its_own_run(

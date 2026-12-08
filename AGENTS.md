@@ -36,12 +36,14 @@ src/nestor_satellite/
 ├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
-├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and
+├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord, WakeEngines and
 │                 VoiceActivity ports, Waking (what the body shows)
+├── wake_word.py  WakeWords: rule W7, the household's word from the core, its model fetched and checked by its digest
 ├── backoff.py    Backoff: the growing delay before trying again (link, audio connection, microphone)
 ├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
 │                 and the detectors (the microphone resampled once for both)
-├── detectors.py  MicroWakeWord (microWakeWord, pymicro-wakeword) and SileroVad (pysilero-vad): the `wake` extra
+├── detectors.py  KeywordWakeWord (sherpa-onnx), ModelWakeWord (livekit-wakeword), Engines, SileroVad (pysilero-vad):
+│                 the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
@@ -82,10 +84,11 @@ tests/            behaviour tests, including the server's black-box conformance 
 11. **Media sessions keep M1 to M4 in the SDK** (`media.py`): a connection only for an
    `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
    link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
-12. **Waking keeps W1 to W6 in the SDK** (`wake.py`): asleep, only silence goes out; awake from the word or `wake()`
-   until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right after the core's
-   voice. There is no continuous microphone, and a driver cannot bypass the gate. Engines of the `wake`
-   extra have permissive licences only (never a non-commercial model, e.g. openWakeWord's).
+12. **Waking keeps W1 to W7 in the SDK** (`wake.py`, `wake_word.py`): asleep, only silence goes out; awake from the
+   word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right
+   after the core's voice; the word is the household's, and a model is used only once its SHA-256 matches. There is no
+   continuous microphone, and a driver cannot bypass the gate. Engines of the `wake` extra have permissive licences
+   only (never a non-commercial model, e.g. openWakeWord's).
 
 ## Code conventions
 

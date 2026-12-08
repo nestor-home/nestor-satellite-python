@@ -1,7 +1,9 @@
 """The server's pairing service and satellite gateway, served on a local port: what a satellite talks
 to in the link tests. Each accepted link is welcomed with what the device was allowed, and what it
 sends is kept; the test closes it as the core would. Media sessions the test opens on a link are
-answered by `Relay`, a WebRTC peer of aiortc as the core's relay would be."""
+answered by `Relay`, a WebRTC peer of aiortc as the core's relay would be. The household's wake word (`wake`) goes with
+the welcome, and its models are served by their digest (`models`), as the core does: the published server does not
+give them yet."""
 
 import asyncio
 import contextlib
@@ -16,7 +18,7 @@ from typing import Any
 
 import av
 from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-from fastapi import Request, WebSocket
+from fastapi import Request, Response, WebSocket
 from nestor.adapters.channels.satellites.gateway import AudioOffers, Connection, SatelliteGateway
 from nestor.adapters.channels.satellites.server import DeviceServer
 from nestor.core import Capability
@@ -36,6 +38,11 @@ class Link:
 
     async def send(self, message: server.Message, id: str | None = None) -> None:
         await self.socket.send_text(json.dumps(server.encode(message, id=id)))
+
+    async def send_raw(self, message_type: str, payload: dict[str, Any], id: str) -> None:
+        """A message the published server cannot encode yet."""
+        await self.socket.send_text(json.dumps({"type": message_type, "id": id, "at": "2026-12-08T12:00:00+00:00",
+                                                "payload": payload}))  # fmt: skip
 
     async def next_of(self, message_type: str, timeout_s: float = 5.0) -> dict[str, Any]:
         """The next message of `message_type` the device sends, skipping the others."""
@@ -161,13 +168,16 @@ class Voice(Answering, AudioOffers):
 
 
 class Core:
-    def __init__(self, *, voice: bool = False) -> None:
+    def __init__(self, *, voice: bool = False, wake: dict[str, Any] | None = None) -> None:
         self.service = Service(Journal(MemoryEventLog()))
         self.links: asyncio.Queue[Link] = asyncio.Queue()
         self.audio_offers = 0
         self.relay = Relay()
         self.voice = Voice() if voice else None
         self.url = ""
+        self.wake = wake  # `welcome.wake`: the household's word, and its model
+        self.models: dict[str, bytes] = {}  # by their SHA-256
+        self.fetched: list[tuple[str, str | None]] = []  # each model asked for, and the authorization it came with
 
     @contextlib.asynccontextmanager
     async def serving(self) -> AsyncGenerator["Core"]:
@@ -176,6 +186,13 @@ class Core:
             host="127.0.0.1", port=port,
             gateway=SatelliteGateway(self.service, on_link=self._linked, media=self.relay.offer, audio=self.voice),
         )  # fmt: skip
+
+        @server_.app.get("/satellites/{device_id}/wake-model/{sha256}")
+        async def wake_model(device_id: str, sha256: str, request: Request) -> Response:
+            self.fetched.append((sha256, request.headers.get("authorization")))
+            if sha256 not in self.models:
+                return Response(status_code=404)
+            return Response(self.models[sha256], media_type="application/octet-stream")
 
         @server_.app.middleware("http")
         async def count_offers(request: Request, call_next: Any) -> Any:
@@ -209,8 +226,12 @@ class Core:
     async def _linked(self, connection: Connection, satellite: Paired, manifest: object) -> None:
         socket, allowed = connection.socket, connection.allowed
         link = Link(socket, satellite, allowed)
-        welcome = server.Welcome(device_id=satellite.id, room=satellite.room, capabilities=tuple(sorted(allowed)))
-        await link.send(welcome)
+        welcome = server.encode(
+            server.Welcome(device_id=satellite.id, room=satellite.room, capabilities=tuple(sorted(allowed)))
+        )
+        if self.wake is not None and "audio.capture" in allowed:
+            welcome["payload"]["wake"] = self.wake
+        await link.socket.send_text(json.dumps(welcome))
         self.links.put_nowait(link)
         with contextlib.suppress(Exception):  # until the device leaves, or the test closes the link
             while True:

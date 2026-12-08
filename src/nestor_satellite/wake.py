@@ -12,6 +12,7 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
   `observation.wake` (`by: listen`) and sends its microphone at once; otherwise it sends nothing (the ack only).
 - W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
+- W7. It listens for the household's word as the core last gave it (`listen_for`, see `nestor_satellite.wake_word`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
 reads the gate once it is up (`read`, `close`), and a call reads it whole (`tap`). Woken while Nestor cannot be
@@ -24,12 +25,14 @@ import asyncio
 import itertools
 import logging
 import math
+import os
 import time
 from abc import ABC, abstractmethod
 from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 from nestor_satellite import wire
@@ -76,6 +79,24 @@ class WakeWord(ABC):
         """Forget what was heard: the device fell asleep, could not wake, opened its microphone again or got it back
         from a call."""
         return None
+
+
+class WakeEngines(ABC):
+    """Builds what listens for a word: any word by keyword spotting, or a model trained for that word. Both may take a
+    while (a download, a model loaded): they are called off the event loop, and raise when they cannot."""
+
+    @abstractmethod
+    def keywords(self, word: str) -> WakeWord:
+        """`word` as people say it ("Nestor", "hey Nestor"), spotted with no training."""
+
+    @abstractmethod
+    def model(self, word: str, path: Path) -> WakeWord:
+        """`word`, heard by the livekit-wakeword model at `path` (a checked ONNX file)."""
+
+
+def cache_dir() -> Path:
+    """Where the SDK keeps what it downloads: `$XDG_CACHE_HOME/nestor-satellite`, else `~/.cache/nestor-satellite`."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "nestor-satellite"
 
 
 class VoiceActivity(ABC):
@@ -133,8 +154,7 @@ class WakeGate(AudioSource):
         self._unreachable = unreachable
         self._resample = resample  # without it, the detectors hear the microphone's own rate
         self._state = Waking.ASLEEP
-        lookback = math.ceil(word.delay_s / FRAME_S) if word is not None else 0
-        self._ring: deque[_Heard] = deque(maxlen=lookback)  # what was heard since a word may have ended (W1)
+        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have ended (W1)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read
@@ -142,6 +162,7 @@ class WakeGate(AudioSource):
         self._taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
         self._played_at: float | None = None
         self._speaking, self._streak = False, 0  # W6: what was said of the room, and for how long it differs
+        self.listen_for(word)
 
     @property
     def state(self) -> Waking:
@@ -180,6 +201,12 @@ class WakeGate(AudioSource):
             self.sleep()
             self._quiet()
             await self._microphone.close()
+
+    def listen_for(self, word: WakeWord | None) -> None:
+        """Listen for this word from now on (W7), or for none; nothing heard before carries over."""
+        self._word = word
+        self._ring = deque(maxlen=math.ceil(word.delay_s / FRAME_S) if word is not None else 0)
+        self._forget()
 
     def linked(self) -> None:
         """A new link: the core knows nothing yet of people speaking in the room (W6)."""

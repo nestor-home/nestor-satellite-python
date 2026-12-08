@@ -47,7 +47,7 @@ text-not-sent = Not connected to Nestor: the text was not sent.
 text-not-allowed = Nestor did not allow typing on this device.
 text-too-long = Too long to send: { $max } characters at most.
 microphone-failed = The microphone failed ({ $error }): trying again in { $seconds } s.
-no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Give it a wake word (--wake-word) or press Enter to talk (--enter-to-talk).
+no-trigger = Nothing wakes this device: its microphone goes to Nestor only right after a question Nestor asks aloud. Install the wake extra to hear the household's word (pip install 'nestor-satellite[wake]') or press Enter to talk (--enter-to-talk).
 waking = { $state ->
     [awake] Listening.
    *[asleep] Asleep.
@@ -55,3 +55,5 @@ waking = { $state ->
 core-unreachable = Woken, but Nestor cannot be reached: back to sleep.
 wake-not-allowed = Woken, but Nestor does not take this device's microphone: back to sleep.
 wake-in-call = Not woken: a call has the microphone.
+wake-model-failed = The wake word model cannot be used ({ $error }): listening for the word by keywords.
+wake-word-failed = This device cannot listen for "{ $word }" ({ $error }): it wakes only by a person's action.

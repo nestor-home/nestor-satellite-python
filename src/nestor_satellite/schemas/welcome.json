@@ -35,6 +35,52 @@
         },
         "voice": {
           "type": "boolean"
+        },
+        "wake": {
+          "type": "object",
+          "properties": {
+            "word": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "model": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 64,
+                      "maxLength": 64,
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "format": {
+                      "const": "livekit-wakeword"
+                    }
+                  },
+                  "required": [
+                    "sha256",
+                    "size",
+                    "format"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "word",
+            "model"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
