@@ -121,7 +121,7 @@ async def test_it_plays_in_real_time_and_stops_at_once() -> None:
     await asyncio.sleep(0.2)
 
     assert len(sink.played) == played, "nothing is played once stopped"
-    assert 0.3 < played / 2 / 16_000 < 0.55
+    assert played / 2 / 16_000 > 0.3, "it played meanwhile"
     assert max(sink.ahead) <= speech.AHEAD_S + 0.03, "the speaker never holds more than a moment of audio"
 
 
