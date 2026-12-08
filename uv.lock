@@ -1253,7 +1253,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.20.0"
+version = "0.20.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -1272,9 +1272,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a6/ad/15ca1259934a1d4e5f8bacf8ffb62d1aba288ca8c56e24e4397fefc1eabe/nestor_home-0.20.0.tar.gz", hash = "sha256:3ab6bfe2dd252e662d99265ace7f7600b1d6425821c6724fe38f9c5dceceb503", size = 2203857, upload-time = "2026-12-08T12:19:59.601Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/0d/5a/d785a5a0a4874e039e538c77b05b18303cff86c81efad7b3499e78884de5/nestor_home-0.20.1.tar.gz", hash = "sha256:ce113d2e4fe94e5f31612983ac0998dfc34e7ac89ca2cf20576b408c8b5b8af5", size = 2203909, upload-time = "2026-12-08T13:27:59.408Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bf/f8/45005fcacb19972a36b6c7c1644d2966c0e6808c37836dd9c525f0156717/nestor_home-0.20.0-py3-none-any.whl", hash = "sha256:d537b0cda06d681f996134d41d27e6ee36152a7b7c94fb64b1e228693fe17ae7", size = 2572640, upload-time = "2026-12-08T12:19:58.14Z" },
+    { url = "https://files.pythonhosted.org/packages/73/61/139a835dce06edb2dcd911292924730698f328be85ce8d5a668003711251/nestor_home-0.20.1-py3-none-any.whl", hash = "sha256:fddd461fceceacbd58c30cfe90c7da99f37ecb819909a8f7fb2e894310a908b1", size = 2572704, upload-time = "2026-12-08T13:27:58.148Z" },
 ]
 
 [package.optional-dependencies]
@@ -1357,7 +1357,7 @@ provides-extras = ["voice", "video", "opencv", "wake", "sounddevice", "qr"]
 dev = [
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "lefthook", specifier = "==2.3.2" },
-    { name = "nestor-home", extras = ["voice", "media"], specifier = "==0.20.0" },
+    { name = "nestor-home", extras = ["voice", "media"], specifier = "==0.20.1" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },
