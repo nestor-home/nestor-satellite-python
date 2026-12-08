@@ -367,7 +367,6 @@ async def test_a_link_replaced_by_a_newer_one_stops(tmp_path: Path, caplog: pyte
                 await core.next_link()
                 async with asyncio.timeout(5):
                     await task  # returns: the newer link is the current one
-                assert second.connections == 1
     assert "took over" in caplog.text
 
 
@@ -387,7 +386,7 @@ async def test_a_link_the_core_closes_is_opened_again_with_the_same_token(
             await link.close(code)
             again = await core.next_link()
             assert again.satellite.id == DEVICE.id
-            assert (device.tokens.load(core.url, DEVICE.id), device.connections) == (token, 2)
+            assert device.tokens.load(core.url, DEVICE.id) == token
     assert said in caplog.text
 
 

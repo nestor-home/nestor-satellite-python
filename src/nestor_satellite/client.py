@@ -38,6 +38,7 @@ import websockets
 
 from nestor_satellite import wire
 from nestor_satellite.audio import AudioSink, AudioSource
+from nestor_satellite.backoff import Backoff
 from nestor_satellite.body import Body
 from nestor_satellite.camera import Camera, read_qr
 from nestor_satellite.codes import Enrollment, InvalidEnrollment
@@ -232,14 +233,13 @@ class Satellite:
         self._backoff = backoff_s
         self._outbox: asyncio.Queue[dict[str, Any]] | None = None
         self.welcome: wire.Welcome | None = None
-        self.connections = 0  # links opened
 
     async def run(self) -> None:
         """Run until cancelled, or until a newer link of this device replaces this one: pair when
         needed, hold the link, and reconnect with a growing delay."""
         if self._sink is not None:
             await self._sink.start()
-        delay = self._backoff[0]
+        backoff = Backoff(self._backoff)
         watching = asyncio.create_task(self.updates.watch()) if self.updates is not None else None
         hearing = asyncio.create_task(self._gate.run(self._backoff)) if self._gate is not None else None
         try:
@@ -260,8 +260,10 @@ class Satellite:
                     if closed is Close.REPLACED:
                         logger.warning("%s", self.messages("link-replaced"))
                         return
-                    delay = self._backoff[0] if welcomed else min(delay * 2, self._backoff[1])
-                    seconds = round(delay, 1)
+                    if welcomed:
+                        backoff.reset()
+                    delay = backoff.next()
+                    seconds = round(delay, 2)
                     if failure is not None:
                         logger.warning("%s", self.messages("link-failed", error=failure, seconds=seconds))
                     elif closed is Close.OFF_CONTRACT:
@@ -400,7 +402,6 @@ class Satellite:
             url, open_timeout=10, ping_interval=PING_S, ping_timeout=SILENCE_S - PING_S
         ) as link:
             await link.send(json.dumps(wire.hello(self.manifest, token)))
-            self.connections += 1
             try:
                 async with asyncio.timeout(WELCOME_S) as waiting:
                     async for raw in link:
@@ -481,8 +482,9 @@ class Satellite:
         from nestor_satellite.webrtc import TokenRefused
 
         assert self._audio is not None
-        delay = self._backoff[0]
+        backoff = Backoff(self._backoff)
         while True:
+            failure = None
             try:
                 await self._audio.connect(
                     http,
@@ -492,15 +494,16 @@ class Satellite:
                     sink=self._sink if AUDIO_PLAYBACK in allowed else None,
                     on_played=self._played,
                 )
-                delay = self._backoff[0]
+                backoff.reset()
             except TokenRefused:
                 refused.set()
                 await link.close()
                 return
             except Exception as error:
-                delay = min(delay * 2, self._backoff[1])
                 failure = str(error) or type(error).__name__
-                logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 1)))
+            delay = backoff.next()
+            if failure is not None:
+                logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))
             await asyncio.sleep(delay)
 
     def _unreachable(self) -> None:

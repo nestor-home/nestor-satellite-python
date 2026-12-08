@@ -34,6 +34,7 @@ from typing import Any
 
 from nestor_satellite import wire
 from nestor_satellite.audio import FRAME_S, AudioSource
+from nestor_satellite.backoff import Backoff
 from nestor_satellite.i18n import Messages
 from nestor_satellite.protocol import AUDIO_CAPTURE, SPEECH_ACTIVITY, WakeBy
 
@@ -154,16 +155,16 @@ class WakeGate(AudioSource):
     async def run(self, backoff_s: tuple[float, float] = (0.5, 30.0)) -> None:
         """For the satellite's life: the microphone open and listened to, opened again with a growing delay when it
         fails (asleep meanwhile)."""
-        delay = backoff_s[0]
+        backoff = Backoff(backoff_s)
         while True:
             try:
                 async for _ in self._listen():
-                    delay = backoff_s[0]  # it hears: a later failure starts over from the shortest delay
+                    backoff.reset()  # it hears: a later failure starts over from the shortest delay
             except Exception as error:
                 failure = str(error) or type(error).__name__
-                logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=delay))
+                delay = backoff.next()
+                logger.warning("%s", self._messages("microphone-failed", error=failure, seconds=round(delay, 2)))
                 await asyncio.sleep(delay)
-                delay = min(delay * 2, backoff_s[1])
 
     async def _listen(self) -> AsyncIterator[None]:
         """The microphone open, each frame heard; asleep and closed when it fails or the satellite ends."""
@@ -303,10 +304,8 @@ class WakeGate(AudioSource):
             self._forget()
         else:
             self._pending.clear()
-            self._speaking, self._streak = (
-                False,
-                0,
-            )  # awake, the core hears the room itself: it forgets what it was told
+            # Awake, the core hears the room itself: it forgets what it was told.
+            self._speaking, self._streak = False, 0
         self._arrived.set()  # a read waiting for the microphone goes back to silence
         self._changed(state)
 
