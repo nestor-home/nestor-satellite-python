@@ -33,7 +33,7 @@ from nestor_satellite.i18n import Messages
 
 
 def without_the_wake_extra(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(sys.modules, "sherpa_onnx", None)
+    monkeypatch.setitem(sys.modules, "pysilero_vad", None)
     monkeypatch.delitem(sys.modules, "nestor_satellite.detectors", raising=False)
 
 

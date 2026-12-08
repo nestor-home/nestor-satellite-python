@@ -10,8 +10,9 @@
   Apache-2.0), an ONNX file: fewer false wakes.
 - `SileroVad`: Silero VAD (https://github.com/snakers4/silero-vad, MIT), run by pysilero-vad (MIT).
 
-All read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here.
-`Engines` builds the first two for the household's word (`WakeEngines`).
+All read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. `Engines`
+builds the first two for the household's word (`WakeEngines`); each runs ONNX Runtime, loaded only once a word is
+listened for.
 """
 
 import hashlib
@@ -23,9 +24,7 @@ from pathlib import Path
 
 import httpx
 import numpy as np
-from livekit.wakeword import WakeWordModel
 from pysilero_vad import SileroVoiceActivityDetector
-from sherpa_onnx import KeywordSpotter
 
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeEngines, WakeWord, cache_dir
@@ -99,6 +98,8 @@ class KeywordWakeWord(WakeWord):
     def __init__(self, word: str, folder: Path) -> None:
         """`word` as people say it; `folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in
         ONNX, the int8 ones when there are both, and `tokens.txt`)."""
+        from sherpa_onnx import KeywordSpotter
+
         self.word = word
         tokens = folder / "tokens.txt"
         if not tokens.is_file():
@@ -147,6 +148,8 @@ class ModelWakeWord(WakeWord):
 
     def __init__(self, word: str, path: Path) -> None:
         """`word` as people say it; `path`: the model trained for it (`.onnx`)."""
+        from livekit.wakeword import WakeWordModel
+
         self.word = word
         try:
             self._model = WakeWordModel([path])
