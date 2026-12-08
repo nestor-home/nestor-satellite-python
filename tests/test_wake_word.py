@@ -66,10 +66,11 @@ def device(core: Core, tmp_path: Path, uri: str, engines: Engines | None, **opti
 
 def setting(word: str, model: bytes | None = None, *, digest: str | None = None, model_format: str = FORMAT,
             variants: tuple[str, ...] = (), sensitivity: float = 0.5) -> dict[str, Any]:  # fmt: skip
-    given = None
-    if model is not None:
-        given = {"format": model_format, "sha256": digest or hashlib.sha256(model).hexdigest(), "size": len(model)}
-    return {"word": word, "variants": list(variants), "sensitivity": sensitivity, "model": given}
+    sent: dict[str, Any] = {"word": word, "variants": list(variants), "sensitivity": sensitivity}
+    if model is not None:  # absent without a model
+        sent["model"] = {"format": model_format, "sha256": digest or hashlib.sha256(model).hexdigest(),
+                         "size": len(model)}  # fmt: skip
+    return sent
 
 
 async def said(core: Core, link: Link, engines: Engines, word: str) -> dict[str, Any]:
@@ -88,7 +89,7 @@ async def test_the_households_word_variants_and_sensitivity_from_the_welcome_rea
         async with running(device(core, tmp_path, uri, engines)):
             link = await core.next_link()
             report = await link.next_of("observation.wake_word")
-            assert report["payload"] == {"word": "Richie", "engine": "keywords", "error": None}
+            assert report["payload"] == {"word": "Richie", "engine": "keywords"}
             woke = await said(core, link, engines, "Ritchie")
     assert woke == {"by": "word", "word": "Richie", "score": 0.9}, "a variant wakes it, as the household's word"
     assert engines.built == [("keywords", WakeSpec("Richie", ("Ritchie", "Richi"), 0.8))]
@@ -104,7 +105,7 @@ async def test_a_new_word_from_the_core_replaces_the_old_one_at_once(tmp_path: P
             await link.send_raw("intent.wake_word", setting("Nestor", sensitivity=0.2), id="word-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "word-1"}
             report = await link.next_of("observation.wake_word")
-            assert report["payload"] == {"word": "Nestor", "engine": "keywords", "error": None}
+            assert report["payload"] == {"word": "Nestor", "engine": "keywords"}
             engines.room.append("Richie")  # the old word: nobody listens for it any more
             assert await said(core, link, engines, "Nestor") == {"by": "word", "word": "Nestor", "score": 0.9}
     assert engines.built == [("keywords", WakeSpec("Richie")), ("keywords", WakeSpec("Nestor", sensitivity=0.2))]
@@ -132,7 +133,7 @@ async def test_a_model_of_a_known_format_is_fetched_with_the_token_checked_and_k
         async with running(device(core, tmp_path, uri, engines)):
             link = await core.next_link()
             report = await link.next_of("observation.wake_word")
-            assert report["payload"] == {"word": "Richie", "engine": "model", "error": None}
+            assert report["payload"] == {"word": "Richie", "engine": "model"}
             await link.send_raw("intent.wake_word", setting("Richie"), id="word-1")
             assert (await link.next_of("observation.wake_word"))["payload"]["engine"] == "keywords"
             await link.send_raw("intent.wake_word", setting("Richie", MODEL), id="word-2")
@@ -205,7 +206,7 @@ async def test_without_engines_it_says_it_listens_for_no_word(tmp_path: Path) ->
         uri = await core.enrollment()
         async with running(device(core, tmp_path, uri, None)):
             report = (await (await core.next_link()).next_of("observation.wake_word"))["payload"]
-    assert report == {"word": "Richie", "engine": "none", "error": None}
+    assert report == {"word": "Richie", "engine": "none"}
     assert core.fetched == [], "nothing to load a model into"
 
 
@@ -218,7 +219,7 @@ async def test_a_link_opened_again_is_told_the_same_without_building_it_again(tm
             first = (await link.next_of("observation.wake_word"))["payload"]
             await link.close(1001)
             again = (await (await core.next_link()).next_of("observation.wake_word"))["payload"]
-    assert first == again == {"word": "Richie", "engine": "keywords", "error": None}
+    assert first == again == {"word": "Richie", "engine": "keywords"}
     assert engines.asked() == [("keywords", "Richie")]
 
 

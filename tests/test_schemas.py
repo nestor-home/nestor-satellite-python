@@ -105,7 +105,7 @@ def test_what_listens_for_the_households_word_follows_the_schema(message: dict[s
                            "model": {"format": "livekit-v2", "sha256": "0f" * 32, "size": 7}}},
       wire.Welcome("d", "salon", frozenset({"audio.capture"}),
                    wake=wire.WakeSetting("Richie", ("Ritchie",), 0.6, wire.WakeModel("livekit-v2", "0f" * 32, 7)))),
-     ("intent.wake_word", {"word": "Nestor", "variants": [], "sensitivity": 0.5, "model": None},
+     ("intent.wake_word", {"word": "Nestor", "variants": [], "sensitivity": 0.5},
       wire.WakeWordIntent(wire.WakeSetting("Nestor")))],
     ids=["welcome with the household's word", "a new word"],
 )  # fmt: skip

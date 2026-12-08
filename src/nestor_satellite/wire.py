@@ -70,12 +70,13 @@ def wake_cancelled() -> dict[str, Any]:
 
 def wake_word(word: str, engine: WakeEngine, error: str | None = None) -> dict[str, Any]:
     """What listens for the household's `word` now (W7), and why its model could not be used, if it could not: in
-    English, cut to `WAKE_ERROR_MAX` characters."""
+    English, cut to `WAKE_ERROR_MAX` characters, absent when there is none."""
     if not 0 < len(word) <= WORD_MAX:
         raise ProtocolError(f"a wake word holds 1 to {WORD_MAX} characters")
     if error is not None:
         error = error.strip()[:WAKE_ERROR_MAX] or None
-    return envelope("observation.wake_word", {"word": word, "engine": engine.value, "error": error})
+    payload = {"word": word, "engine": engine.value} | ({"error": error} if error is not None else {})
+    return envelope("observation.wake_word", payload)
 
 
 def notes_link(url: object) -> bool:
@@ -244,7 +245,7 @@ def parse(data: Any) -> Received:
                 if not isinstance(voice, bool):
                     raise ValueError("expected a boolean voice")
                 capabilities = frozenset(payload["capabilities"])
-                wake = _wake(payload["wake"]) if payload.get("wake") is not None else None
+                wake = _wake(payload["wake"]) if "wake" in payload else None  # absent when not given, never null
                 message = Welcome(str(payload["device_id"]), str(payload["room"]), capabilities, voice, wake)
             case "intent.behavior":
                 message = BehaviorIntent(Behavior(payload["behavior"]))
@@ -289,7 +290,7 @@ def parse(data: Any) -> Received:
 
 
 def _wake(value: Any) -> WakeSetting:
-    word, variants, sensitivity, model = value["word"], value["variants"], value["sensitivity"], value["model"]
+    word, variants, sensitivity = value["word"], value["variants"], value["sensitivity"]
     if not _word(word):
         raise ValueError(f"expected a wake word of 1 to {WORD_MAX} characters")
     if not isinstance(variants, list) or len(variants) > VARIANTS_MAX or not all(_word(v) for v in variants):
@@ -298,8 +299,11 @@ def _wake(value: Any) -> WakeSetting:
         raise ValueError("expected distinct variants")
     if isinstance(sensitivity, bool) or not isinstance(sensitivity, int | float) or not 0 <= sensitivity <= 1:
         raise ValueError("expected a sensitivity from 0 to 1")
-    if model is None:
+    if "model" not in value:  # absent when there is none, never null
         return WakeSetting(word, tuple(variants), float(sensitivity))
+    model = value["model"]
+    if not isinstance(model, dict):
+        raise ValueError("expected a model, an object")
     model_format, sha256, size = model["format"], model["sha256"], model["size"]
     if not isinstance(model_format, str) or not _FORMAT.fullmatch(model_format):
         raise ValueError("expected a model's format: lowercase letters, digits, dots, dashes, underscores")
