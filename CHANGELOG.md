@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.9.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.8.1...v0.9.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* listen for the household's wake word, its variants and sensitivity ([#81](https://github.com/nestor-home/nestor-satellite-python/issues/81))
+
+### Features
+
+* listen for the household's wake word, its variants and sensitivity ([#81](https://github.com/nestor-home/nestor-satellite-python/issues/81)) ([4544e96](https://github.com/nestor-home/nestor-satellite-python/commit/4544e9680faec0bf3fbb110e9eb8d946aad7cf69))
+
 ## [0.8.1](https://github.com/nestor-home/nestor-satellite-python/compare/v0.8.0...v0.8.1) (2026-12-08)
 
 
