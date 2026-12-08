@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.7.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.6.0...v0.7.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* wake on a word or a manual action before sending the microphone ([#71](https://github.com/nestor-home/nestor-satellite-python/issues/71))
+
+### Features
+
+* wake on a word or a manual action before sending the microphone ([#71](https://github.com/nestor-home/nestor-satellite-python/issues/71)) ([230ab18](https://github.com/nestor-home/nestor-satellite-python/commit/230ab181cf87ea3b33c7bd6d9018b90b2bdd4e9b))
+
 ## [0.6.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.5.0...v0.6.0) (2026-11-16)
 
 
