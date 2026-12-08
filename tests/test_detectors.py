@@ -1,17 +1,15 @@
-"""The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE), as a 48 kHz microphone gives it."""
+"""The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE), as a 48 kHz microphone gives it. The
+keyword spotting model is the SDK's default one, downloaded the way a satellite does."""
 
 import asyncio
-import json
-import shutil
 import wave
 from array import array
 from pathlib import Path
 
-import pymicro_wakeword
 import pytest
 
-from nestor_satellite import AudioSource
-from nestor_satellite.detectors import MicroWakeWord, SileroVad
+from nestor_satellite import AudioSource, Detection, WakeSpec, WakeWord, detectors
+from nestor_satellite.detectors import Keywords, KeywordWakeWord, SileroVad, keywords_model, spell, tuning
 from nestor_satellite.i18n import Messages
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, WakeGate
@@ -22,7 +20,7 @@ FRAME = 960 * 2  # 20 ms at 48 kHz
 
 def recorded(name: str, rate: int = 48_000) -> list[bytes]:
     """A clip at `rate` between half a second of silence before and a second after, in 20 ms frames."""
-    with wave.open(str(AUDIO / name)) as clip:
+    with wave.open(str(AUDIO / name)) as clip:  # a name in tests/audio, or a path
         pcm, recorded_at = clip.readframes(clip.getnframes()), clip.getframerate()
     resampler = Resampler(rate)
     out = resampler(pcm, recorded_at) + resampler.flush()
@@ -31,48 +29,80 @@ def recorded(name: str, rate: int = 48_000) -> list[bytes]:
     return [audio[i : i + size] for i in range(0, len(audio) - size + 1, size)]
 
 
-@pytest.mark.parametrize("rate", [48_000, 44_100, 22_050, 16_000])
-def test_hey_jarvis_is_heard_once_right_after_it_is_said(rate: int) -> None:
-    word = MicroWakeWord()
-    heard = [
-        (i, found) for i, pcm in enumerate(recorded("hey-jarvis-lights.wav", rate)) if (found := word.hear(pcm, rate))
-    ]
-    assert len(heard) >= 1
-    at, found = heard[0]
-    assert (found.word, found.score >= word.threshold) == ("Hey Jarvis", True)
-    assert 0.5 + 0.6 < at * 0.02 < 0.5 + 1.2, "after the word, before the end of the sentence"
+@pytest.fixture(scope="module")
+def keywords() -> Path:
+    return keywords_model()  # downloaded once into the SDK's cache, as a satellite does
 
 
-def test_other_speech_does_not_wake_it() -> None:
-    word = MicroWakeWord("hey_jarvis", threshold=0.9)
-    assert not [pcm for pcm in recorded("garden.wav") if word.hear(pcm, 48_000)]
+def word_end(frames: list[bytes]) -> int:
+    """The first quiet frame after the first word: the breath between "Hey Jarvis" and "turn on the lights"."""
+    start = next(i for i, pcm in enumerate(frames) if loud(pcm))
+    return next(i for i in range(start, len(frames)) if not loud(frames[i]))
 
 
-def test_a_wake_word_model_of_its_own_is_read_from_its_microwakeword_file(tmp_path: Path) -> None:
-    models = Path(pymicro_wakeword.__file__).parent / "models"
-    for name in ("okay_nabu.json", "okay_nabu.tflite"):
-        shutil.copy(models / name, tmp_path / name)
-    word = MicroWakeWord(tmp_path / "okay_nabu.json")
-    assert word.word == "Okay Nabu"
-    assert not [pcm for pcm in recorded("hey-jarvis-lights.wav") if word.hear(pcm, 48_000)], "another word"
+def heard(word: WakeWord, frames: list[bytes], rate: int = 48_000) -> list[tuple[int, Detection]]:
+    return [(i, found) for i, pcm in enumerate(frames) if (found := word.hear(pcm, rate))]
 
 
-def test_a_wake_word_model_is_built_in_or_a_microwakeword_file(tmp_path: Path) -> None:
-    for model in ("hey_siri", tmp_path / "missing.json"):
-        with pytest.raises(ValueError, match="hey_jarvis"):
-            MicroWakeWord(model)
-    with pytest.raises(ValueError, match="between 0 and 1"):
-        MicroWakeWord(threshold=1.5)
+@pytest.mark.parametrize("rate", [48_000, 44_100, 16_000])
+def test_any_word_is_spotted_once_right_after_it_is_said(keywords: Path, rate: int) -> None:
+    word = KeywordWakeWord(WakeSpec("Hey Jarvis"), keywords)
+    frames = recorded("hey-jarvis-lights.wav", rate)
+    [(at, found)] = heard(word, frames, rate)
+    assert (found.word, found.score) == ("Hey Jarvis", 0.25)
+    assert word_end(frames) < at <= word_end(frames) + KeywordWakeWord.delay_s / 0.02, "within its delay"
 
 
-@pytest.mark.parametrize("named", ["", "x" * 65], ids=["no word", "too long a word"])
-def test_a_model_whose_word_cannot_be_reported_is_refused(tmp_path: Path, named: str) -> None:
-    models = Path(pymicro_wakeword.__file__).parent / "models"
-    config = json.loads((models / "okay_nabu.json").read_text())
-    (tmp_path / "custom.json").write_text(json.dumps(config | {"wake_word": named}))
-    shutil.copy(models / config["model"], tmp_path / config["model"])
-    with pytest.raises(ValueError, match="1 to 64 characters"):
-        MicroWakeWord(tmp_path / "custom.json")
+def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
+    word = KeywordWakeWord(WakeSpec("Nestor", variants=("hey jarvis", "東京")), keywords)
+    assert [found.word for _, found in heard(word, recorded("hey-jarvis-lights.wav"))] == ["Nestor"]
+
+
+def test_other_speech_or_another_word_does_not_wake_it(keywords: Path) -> None:
+    assert not heard(KeywordWakeWord(WakeSpec("hey jarvis"), keywords), recorded("garden.wav"))
+    assert not heard(KeywordWakeWord(WakeSpec("Nestor"), keywords), recorded("hey-jarvis-lights.wav"))
+
+
+@pytest.mark.parametrize(
+    ("sensitivity", "boost", "threshold"),
+    [(0.0, "0.500", "0.450"), (0.5, "1.000", "0.250"), (1.0, "1.500", "0.050")],
+)
+def test_the_sensitivity_sets_every_keywords_boost_and_threshold_as_in_every_sdk(
+    keywords: Path, sensitivity: float, boost: str, threshold: str
+) -> None:
+    """boost = 0.5 + s, threshold = 0.45 - 0.4 s: sherpa-onnx's defaults at 0.5, written with 3 decimals."""
+    assert tuple(f"{value:.3f}" for value in tuning(sensitivity)) == (boost, threshold)
+    lines = detectors.keywords(WakeSpec("Nestor", ("NESTOR", "Nestore"), sensitivity), keywords / "tokens.txt")
+    assert lines == [f"▁NE S T OR :{boost} #{threshold} @Nestor", f"▁NE S T OR E :{boost} #{threshold} @Nestor"], (
+        "one line per distinct spelling, labelled with the word"
+    )
+
+
+def test_a_word_is_spelled_without_its_accents_and_one_it_cannot_spell_is_refused(keywords: Path) -> None:
+    assert spell("Zoé", keywords / "tokens.txt") == spell("ZOE", keywords / "tokens.txt")
+    assert spell("hey jarvis", keywords / "tokens.txt") == "▁HE Y ▁JA R VI S"
+    for punctuated in ("Jean-Luc", "Jean.Luc", "jean, luc!"):
+        assert spell(punctuated, keywords / "tokens.txt") == "▁JE AN ▁ LU C", "split into words at punctuation"
+    for word in ("東京", "R2-D2"):
+        with pytest.raises(ValueError, match="cannot spell"):
+            KeywordWakeWord(WakeSpec(word, variants=("Richie",)), keywords)
+
+
+def test_a_downloaded_keyword_spotting_model_that_is_not_the_expected_one_is_never_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = "https://raw.githubusercontent.com/k2-fsa/sherpa-onnx/8ae312c41df3511fee4c730dc4a59e45a3a6b818/LICENSE"
+    monkeypatch.setattr(detectors, "KEYWORDS_URL", other)  # 11 kB: any other file
+    with pytest.raises(ValueError, match="not the expected model"):
+        keywords_model(tmp_path)
+    monkeypatch.setattr(detectors, "KEYWORDS_SIZE", 1000)
+    with pytest.raises(ValueError, match="larger than the expected model"):
+        keywords_model(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_keywords_engine_takes_the_default_model_from_the_cache() -> None:
+    assert heard(Keywords()(WakeSpec("Hey Jarvis")), recorded("hey-jarvis-lights.wav"))
 
 
 def test_silero_tells_speech_from_silence() -> None:
@@ -103,7 +133,7 @@ def loud(pcm: bytes) -> bool:
 async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     frames = recorded("hey-jarvis-lights.wav")
     clip, sent, woke = Clip(frames), [], []
-    gate = WakeGate(clip, word=MicroWakeWord(), vad=SileroVad(),
+    gate = WakeGate(clip, word=KeywordWakeWord(WakeSpec("Hey Jarvis"), keywords_model()), vad=SileroVad(),
                     send=lambda _capability, message: sent.append(message["type"]) or True,
                     changed=lambda _state: woke.append(clip.said), messages=Messages("en"),
                     unreachable=lambda: None, resample=Resampler(DETECTION_RATE))  # fmt: skip

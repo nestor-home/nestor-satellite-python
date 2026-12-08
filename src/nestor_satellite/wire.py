@@ -1,19 +1,20 @@
 """Messages on the link, one WebSocket text frame each: a JSON envelope `{"type", "id", "at", "payload"}`.
 
-The satellite sends `hello` first (its manifest and token), then `ack`s, observations (`observation.wake` and
-`observation.wake.cancelled` included), typed text, `update.status` and `media.snapshot`; the core sends `welcome` and
-`intent.*` (`intent.media.*`, `intent.listen` and `intent.sleep` included). A message
-type this SDK does not know is ignored, so a newer core does not break an older driver; a known type with an invalid
-payload is a `ProtocolError`.
+The satellite sends `hello` first (its manifest and token), then `ack`s, observations (`observation.wake`,
+`observation.wake.cancelled` and `observation.wake_word` included), typed text, `update.status` and `media.snapshot`;
+the core sends `welcome` (with the household's wake word) and `intent.*` (`intent.media.*`, `intent.listen`,
+`intent.sleep` and `intent.wake_word` included). A message type this SDK does not know is ignored, so a newer core
+does not break an older driver; a known type with an invalid payload is a `ProtocolError`.
 """
 
 import base64
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState, WakeBy
+from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState, WakeBy, WakeEngine
 
 TYPED_MAX = 4000  # characters a person types in one go (`input.text`)
 SHOWN_MAX = 16000  # characters of one message of the assistant (`intent.text`)
@@ -22,6 +23,10 @@ LASTING_MAX_S = 3600  # the longest a media session may last
 WORD_MAX = 64  # characters of a wake word
 SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snapshot`): about 3 MB of JPEG
 NOTES_MAX = 512  # characters of the address of an update's notes
+WAKE_ERROR_MAX = 500  # characters of why the household's wake word model could not be used
+VARIANTS_MAX = 10  # other spellings of the household's wake word
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+_FORMAT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
 
 def envelope(message_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -63,6 +68,17 @@ def wake_cancelled() -> dict[str, Any]:
     return envelope("observation.wake.cancelled", {})
 
 
+def wake_word(word: str, engine: WakeEngine, error: str | None = None) -> dict[str, Any]:
+    """What listens for the household's `word` now (W7), and why its model could not be used, if it could not: in
+    English, cut to `WAKE_ERROR_MAX` characters, absent when there is none."""
+    if not 0 < len(word) <= WORD_MAX:
+        raise ProtocolError(f"a wake word holds 1 to {WORD_MAX} characters")
+    if error is not None:
+        error = error.strip()[:WAKE_ERROR_MAX] or None
+    payload = {"word": word, "engine": engine.value} | ({"error": error} if error is not None else {})
+    return envelope("observation.wake_word", payload)
+
+
 def notes_link(url: object) -> bool:
     """Whether `url` can be the notes of `update.status`: an https address, no space, at most `NOTES_MAX`."""
     return isinstance(url, str) and url.startswith("https://") and 9 <= len(url) <= NOTES_MAX and " " not in url
@@ -93,11 +109,33 @@ def snapshot(of: str, jpeg: bytes) -> dict[str, Any]:
 
 
 @dataclass(frozen=True, slots=True)
+class WakeModel:
+    """A model trained for the household's word, fetched from the core and checked by its digest. `format` names
+    what can run it (e.g. `livekit-v2`): a device uses it only with an engine for that format."""
+
+    format: str
+    sha256: str
+    size: int  # bytes
+
+
+@dataclass(frozen=True, slots=True)
+class WakeSetting:
+    """The household's wake word (`welcome.wake`, `intent.wake_word`): its other spellings, how easily it wakes (0 to
+    1, higher wakes more easily) and the model trained for it, if any."""
+
+    word: str
+    variants: tuple[str, ...] = ()
+    sensitivity: float = 0.5
+    model: WakeModel | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Welcome:
     device_id: str
     room: str
     capabilities: frozenset[str]  # what the household allowed, among what was declared
     voice: bool = True  # the core talks with it: its audio offers a voice (A1); else audio serves calls only
+    wake: WakeSetting | None = None  # given when the device may capture audio
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +179,13 @@ type WakeIntent = ListenIntent | SleepIntent
 
 
 @dataclass(frozen=True, slots=True)
+class WakeWordIntent:
+    """The household's wake word, or its model, changed (W7)."""
+
+    setting: WakeSetting
+
+
+@dataclass(frozen=True, slots=True)
 class UpdateIntent:
     version: str  # a person asks for it: installed only if it is the newer version the device found
 
@@ -176,6 +221,7 @@ type Intent = (
     | UpdateIntent
     | MediaIntent
     | WakeIntent
+    | WakeWordIntent
 )
 
 
@@ -199,7 +245,8 @@ def parse(data: Any) -> Received:
                 if not isinstance(voice, bool):
                     raise ValueError("expected a boolean voice")
                 capabilities = frozenset(payload["capabilities"])
-                message = Welcome(str(payload["device_id"]), str(payload["room"]), capabilities, voice)
+                wake = _wake(payload["wake"]) if "wake" in payload else None  # absent when not given, never null
+                message = Welcome(str(payload["device_id"]), str(payload["room"]), capabilities, voice, wake)
             case "intent.behavior":
                 message = BehaviorIntent(Behavior(payload["behavior"]))
             case "intent.expression":
@@ -233,11 +280,42 @@ def parse(data: Any) -> Received:
                 message = ListenIntent()
             case "intent.sleep":
                 message = SleepIntent()
+            case "intent.wake_word":
+                message = WakeWordIntent(_wake(payload))
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:
         raise ProtocolError(f"invalid {kind} payload {payload!r}: {error}") from None
     return Received(data["id"], message)
+
+
+def _wake(value: Any) -> WakeSetting:
+    word, variants, sensitivity = value["word"], value["variants"], value["sensitivity"]
+    if not _word(word):
+        raise ValueError(f"expected a wake word of 1 to {WORD_MAX} characters")
+    if not isinstance(variants, list) or len(variants) > VARIANTS_MAX or not all(_word(v) for v in variants):
+        raise ValueError(f"expected at most {VARIANTS_MAX} variants of 1 to {WORD_MAX} characters")
+    if len(set(variants)) != len(variants):
+        raise ValueError("expected distinct variants")
+    if isinstance(sensitivity, bool) or not isinstance(sensitivity, int | float) or not 0 <= sensitivity <= 1:
+        raise ValueError("expected a sensitivity from 0 to 1")
+    if "model" not in value:  # absent when there is none, never null
+        return WakeSetting(word, tuple(variants), float(sensitivity))
+    model = value["model"]
+    if not isinstance(model, dict):
+        raise ValueError("expected a model, an object")
+    model_format, sha256, size = model["format"], model["sha256"], model["size"]
+    if not isinstance(model_format, str) or not _FORMAT.fullmatch(model_format):
+        raise ValueError("expected a model's format: lowercase letters, digits, dots, dashes, underscores")
+    if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
+        raise ValueError("expected a model's sha256 in 64 lowercase hexadecimal digits")
+    if isinstance(size, bool) or not isinstance(size, int) or size < 1:
+        raise ValueError("expected a model's size, a positive integer")
+    return WakeSetting(word, tuple(variants), float(sensitivity), WakeModel(model_format, sha256, size))
+
+
+def _word(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= WORD_MAX
 
 
 def _session(value: Any) -> str:

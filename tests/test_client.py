@@ -45,6 +45,8 @@ from nestor_satellite import (
     SilenceSource,
     TokenStore,
     VoiceActivity,
+    WakeEngines,
+    WakeSpec,
     WakeWord,
     Waking,
     wire,
@@ -545,9 +547,11 @@ async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tm
             heard.append(("vad", len(pcm), sample_rate))
             return False
 
-    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake_word=Word(), vad=Activity())  # 48 kHz
+    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake=WakeEngines(lambda _spec: Word()),
+                       wake_word=WakeSpec("Richie"),
+                       vad=Activity())  # 48 kHz  # fmt: skip
     async with running(device):
         async with asyncio.timeout(5):
-            while len(heard) < 20:
+            while len([kind for kind, _, _ in heard if kind == "word"]) < 20:
                 await asyncio.sleep(0.01)
     assert {(rate, size) for _, size, rate in heard[5:]} == {(16_000, 640)}, "20 ms at 16 kHz, once the filter is full"

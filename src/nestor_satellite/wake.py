@@ -12,6 +12,8 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
   `observation.wake` (`by: listen`) and sends its microphone at once; otherwise it sends nothing (the ack only).
 - W6. Asleep, with a `VoiceActivity`, it reports when people speak in the room (`observation.speech.activity`).
+- W7. It listens for the household's word and its variants as the core last gave them, at its sensitivity
+  (`listen_for`, see `nestor_satellite.wake_word`).
 
 The microphone is open for the satellite's whole life (`run`), listened to on the device only; the audio connection
 reads the gate once it is up (`read`, `close`), and a call reads it whole (`tap`). Woken while Nestor cannot be
@@ -24,12 +26,14 @@ import asyncio
 import itertools
 import logging
 import math
+import os
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 
 from nestor_satellite import wire
@@ -76,6 +80,51 @@ class WakeWord(ABC):
         """Forget what was heard: the device fell asleep, could not wake, opened its microphone again or got it back
         from a call."""
         return None
+
+
+@dataclass(frozen=True, slots=True)
+class ModelFile:
+    """A model trained for a word, on the disk once its SHA-256 matched: `format` names what can run it."""
+
+    format: str
+    path: Path
+
+
+@dataclass(frozen=True, slots=True)
+class WakeSpec:
+    """What to listen for: the word as people say it ("Nestor", "hey Nestor"), its other written spellings
+    (`variants`, e.g. "Ritchie" for "Richie"), how easily it wakes (`sensitivity`, 0 to 1: higher wakes more easily,
+    and more often by mistake) and the model trained for it, if any."""
+
+    word: str
+    variants: tuple[str, ...] = ()
+    sensitivity: float = 0.5
+    model: ModelFile | None = None
+
+    def __post_init__(self) -> None:
+        if not all(0 < len(word) <= wire.WORD_MAX for word in (self.word, *self.variants)):
+            raise ValueError(f"a wake word and its variants hold 1 to {wire.WORD_MAX} characters")
+        if len(self.variants) > wire.VARIANTS_MAX or len(set(self.variants)) != len(self.variants):
+            raise ValueError(f"a wake word has at most {wire.VARIANTS_MAX} distinct variants")
+        if not 0 <= self.sensitivity <= 1:
+            raise ValueError("a wake word's sensitivity is from 0 to 1")
+
+
+type Engine = Callable[[WakeSpec], WakeWord]  # builds what listens; may take a while, raises when it cannot
+
+
+class WakeEngines:
+    """What can listen for a word on the device: `keywords`, any word at once by keyword spotting, and an engine per
+    model format (`models`), for a model trained for that word. Engines are called off the event loop."""
+
+    def __init__(self, keywords: Engine, models: Mapping[str, Engine] | None = None) -> None:
+        self.keywords = keywords
+        self.models = dict(models or {})
+
+
+def cache_dir() -> Path:
+    """Where the SDK keeps what it downloads: `$XDG_CACHE_HOME/nestor-satellite`, else `~/.cache/nestor-satellite`."""
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "nestor-satellite"
 
 
 class VoiceActivity(ABC):
@@ -133,8 +182,7 @@ class WakeGate(AudioSource):
         self._unreachable = unreachable
         self._resample = resample  # without it, the detectors hear the microphone's own rate
         self._state = Waking.ASLEEP
-        lookback = math.ceil(word.delay_s / FRAME_S) if word is not None else 0
-        self._ring: deque[_Heard] = deque(maxlen=lookback)  # what was heard since a word may have ended (W1)
+        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have ended (W1)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read
@@ -142,6 +190,7 @@ class WakeGate(AudioSource):
         self._taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
         self._played_at: float | None = None
         self._speaking, self._streak = False, 0  # W6: what was said of the room, and for how long it differs
+        self.listen_for(word)
 
     @property
     def state(self) -> Waking:
@@ -180,6 +229,12 @@ class WakeGate(AudioSource):
             self.sleep()
             self._quiet()
             await self._microphone.close()
+
+    def listen_for(self, word: WakeWord | None) -> None:
+        """Listen for this word from now on (W7), or for none; nothing heard before carries over."""
+        self._word = word
+        self._ring = deque(maxlen=math.ceil(word.delay_s / FRAME_S) if word is not None else 0)
+        self._forget()
 
     def linked(self) -> None:
         """A new link: the core knows nothing yet of people speaking in the room (W6)."""

@@ -16,8 +16,9 @@ from what was given too: `text_display` declares `text.display`, `text_input` de
 a `source` `audio.capture` and a `sink` `audio.playback`, a `vad` `audio.speech_activity`, an `updater`
 `device.update`, a `camera` `video.capture` and `on_media` `media.indicator`. Audio travels over WebRTC
 (`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio allowed by a core that
-talks (`welcome.voice`). The microphone goes out only while the device is awake, from its `wake_word` or `wake()` to
-the core's `intent.sleep` (`nestor_satellite.wake`); otherwise silence. Sessions a
+talks (`welcome.voice`). The microphone goes out only while the device is awake, from the household's wake word
+heard by its `wake` engines or `wake()` to the core's `intent.sleep` (`nestor_satellite.wake`); otherwise silence. The
+word is the one the core gives (`nestor_satellite.wake_word`). Sessions a
 person opens to watch or call through the device, and still pictures, are in `media`; updates of the device's
 software in `update`.
 """
@@ -32,6 +33,7 @@ import os
 from collections.abc import Iterable, Mapping
 from dataclasses import replace
 from enum import IntEnum
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -72,7 +74,8 @@ from nestor_satellite.protocol import (
     ProtocolError,
 )
 from nestor_satellite.update import Updater, Updates
-from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeGate, WakeWord, Waking
+from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeEngines, WakeGate, WakeSpec, Waking, cache_dir
+from nestor_satellite.wake_word import WakeWords
 
 if TYPE_CHECKING:
     from nestor_satellite.resampling import Resampler
@@ -117,7 +120,8 @@ class Satellite:
         text_input: bool = False,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
-        wake_word: WakeWord | None = None,
+        wake: WakeEngines | None = None,
+        wake_word: WakeSpec | None = None,
         vad: VoiceActivity | None = None,
         display: Display | None = None,
         voice: Voice | None = None,
@@ -129,6 +133,7 @@ class Satellite:
         locale: str | None = None,
         environ: Mapping[str, str] | None = None,
         ice_servers: list[str] | None = None,
+        cache: str | Path | None = None,
         poll_s: float = 1.0,
         backoff_s: tuple[float, float] = (0.5, 30.0),
         transport: httpx.AsyncBaseTransport | None = None,
@@ -141,11 +146,13 @@ class Satellite:
         `source`, `sink`: the microphone and the speaker (`audio.capture`, `audio.playback`), over WebRTC:
         they need `pip install nestor-satellite[voice]`. `ice_servers` (e.g.
         `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
-        The microphone goes to the core only while the device is awake: from its `wake_word` heard on the device, or
-        from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
-        `wake_word`, `vad`: what listens on the device, with a `source` (`pip install nestor-satellite[wake]` for
-        `nestor_satellite.detectors`). `vad` also reports when people speak while it sleeps (`audio.speech_activity`)
-        and lets the stream catch up after the word: without it, what was heard since the word stays as latency.
+        The microphone goes to the core only while the device is awake: from the household's wake word heard on the
+        device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
+        `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
+        `nestor_satellite.detectors`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word,
+        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `vad` also
+        reports when people speak while it sleeps (`audio.speech_activity`) and lets the stream catch up after the
+        word: without it, what was heard since the word stays as latency.
         `wake()` and `cancel()` are called on the event loop: from a button's thread, through
         `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).
@@ -160,6 +167,7 @@ class Satellite:
         `enrollment`: a pairing URI or an enrollment code from the device's configuration; by default
         `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ` (the process environment).
         `locale`: the language people are addressed in; by default the environment's, else English.
+        `cache`: where downloads are kept (the household's wake word model); by default `~/.cache/nestor-satellite`.
         `transport`: how HTTP reaches the core (httpx's default, unless a test or a custom TLS setup needs another).
         """
         if declared := sorted(manifest.names & WIRED):
@@ -167,8 +175,10 @@ class Satellite:
                 f"{', '.join(declared)} follow from what the satellite is given (text_display, text_input, "
                 "source, sink, vad, updater, camera, on_media): do not declare them"
             )
-        if source is None and (wake_word is not None or vad is not None):
+        if source is None and (wake is not None or vad is not None):
             raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
+        if wake_word is not None and wake is None:
+            raise ValueError("a wake word is heard by engines: give them (wake)")
         env = os.environ if environ is None else environ
         self.messages = Messages(locale, env)
         provisioned = self._provisioned(enrollment, env)
@@ -204,12 +214,18 @@ class Satellite:
         self._text_display = text_display
         self._sink = sink
         self._gate = (
-            WakeGate(source, word=wake_word, vad=vad, send=self._offer, changed=self.body.waking,
+            WakeGate(source, word=None, vad=vad, send=self._offer, changed=self.body.waking,
                      messages=self.messages, unreachable=self._unreachable,
-                     resample=_resampler() if wake_word is not None or vad is not None else None)
+                     resample=_resampler() if wake is not None or vad is not None else None)
             if source is not None
             else None
         )  # fmt: skip
+        self._words = (
+            WakeWords(self._gate, wake, models=Path(cache or cache_dir()) / "wake-models", messages=self.messages)
+            if self._gate is not None
+            else None
+        )
+        self._own_word = wake_word
         self._camera = camera
         self._on_media = on_media
         self.updates = (
@@ -243,6 +259,8 @@ class Satellite:
         backoff = Backoff(self._backoff)
         watching = asyncio.create_task(self.updates.watch()) if self.updates is not None else None
         hearing = asyncio.create_task(self._gate.run(self._backoff)) if self._gate is not None else None
+        if self._words is not None and self._own_word is not None:
+            self._words.local(self._own_word)
         try:
             async with httpx.AsyncClient(base_url=self.core, timeout=10, transport=self._transport) as http:
                 while True:
@@ -275,6 +293,8 @@ class Satellite:
         finally:
             if watching is not None:
                 watching.cancel()
+            if self._words is not None:
+                await self._words.close()
             if hearing is not None:
                 hearing.cancel()
                 await asyncio.gather(hearing, return_exceptions=True)  # the microphone closed
@@ -305,6 +325,11 @@ class Satellite:
     def person_detected(self, count: int, confidence: float) -> bool:
         """Report people seen now; `False` when not connected (observations are not queued)."""
         return self._send(PERSON_DETECTION, wire.person_detected(count, confidence))
+
+    @property
+    def hears_words(self) -> bool:
+        """Whether it listens for the household's word on the device (it was given `wake` engines)."""
+        return self._words is not None and self._words.engines is not None
 
     @property
     def waking(self) -> Waking:
@@ -392,9 +417,16 @@ class Satellite:
             if sessions is not None:
                 sessions.handle(intent_id, intent)
 
+        def wake_word(setting: wire.WakeSetting) -> None:
+            """The household's word (W7), for a device that captures audio."""
+            if self._words is not None and self._allows(AUDIO_CAPTURE):
+                self._words.given(setting, http, f"/satellites/{self.manifest.device.id}/wake-model", token,
+                                  lambda message: self._offer(AUDIO_CAPTURE, message))  # fmt: skip
+
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
-                                wake=self._gate.handle if self._gate is not None else None)  # fmt: skip
+                                wake=self._gate.handle if self._gate is not None else None,
+                                wake_word=wake_word)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
@@ -412,6 +444,8 @@ class Satellite:
                         welcomed, self.welcome, self._outbox = True, welcome, outbox
                         if self._gate is not None:
                             self._gate.linked()
+                        if welcome.wake is not None:
+                            wake_word(welcome.wake)
                         if (
                             self._feed is not None
                             and url.startswith("ws:")
