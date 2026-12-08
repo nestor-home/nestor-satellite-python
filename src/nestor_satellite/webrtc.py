@@ -12,7 +12,7 @@ microphone while it plays what the core sends. It only ever connects out: it lis
 import asyncio
 import fractions
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Mapping
 
 import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
@@ -94,38 +94,12 @@ class WebRtcAudio:
         `sink`: where the core's voice is played (dropped without one)."""
         microphone = source or SilenceSource()
         await microphone.start()  # a microphone that cannot open fails the offer before any connection
-        peer = RTCPeerConnection(RTCConfiguration(iceServers=self._ice))
-        ended = asyncio.Event()
-        players: set[asyncio.Task[None]] = set()
-
-        @peer.on("track")
-        def incoming(track: MediaStreamTrack) -> None:
-            players.add(asyncio.ensure_future(play(track, sink or _Drain(), on_played=on_played)))
-
-        @peer.on("connectionstatechange")
-        def state() -> None:
-            if peer.connectionState in {"failed", "closed"}:
-                ended.set()
-
+        peer = _Peer(self._ice, lambda track: play(track, sink or _Drain(), on_played=on_played))
         try:
-            peer.addTrack(SourceTrack(microphone))
-            await peer.setLocalDescription(await peer.createOffer())
-            local = peer.localDescription
-            response = await http.post(
-                f"/satellites/{device_id}/audio",
-                json={"sdp": local.sdp, "type": local.type},
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            if response.status_code == 401:
-                raise TokenRefused
-            answer = response.raise_for_status().json()
-            await peer.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
-            await ended.wait()
+            peer.connection.addTrack(SourceTrack(microphone))
+            await peer.carry(http, f"/satellites/{device_id}/audio", token, {}, refused={401: TokenRefused})
         finally:
             await peer.close()
-            for player in players:
-                player.cancel()
-            await asyncio.gather(*players, return_exceptions=True)
             await microphone.close()
 
 
@@ -149,48 +123,67 @@ class WebRtcMedia:
         """Connect for `session` and carry it until the connection fails or closes (returns), or is cancelled.
         `video`: the camera's track; `source` and `sink` together, for a call: the microphone, opened for this
         session only, and the speaker the core's audio is played on."""
-        peer = RTCPeerConnection(RTCConfiguration(iceServers=self._ice))
-        ended = asyncio.Event()
-        players: set[asyncio.Task[None]] = set()
-        speaking = False
-
-        @peer.on("track")
-        def incoming(track: MediaStreamTrack) -> None:
-            if track.kind == "audio" and sink is not None:
-                players.add(asyncio.ensure_future(play(track, sink)))
-
-        @peer.on("connectionstatechange")
-        def state() -> None:
-            if peer.connectionState in {"failed", "closed"}:
-                ended.set()
-
+        calling = source is not None and sink is not None
+        peer = _Peer(self._ice, lambda track: play(track, sink) if track.kind == "audio" and sink is not None else None)
         try:
             if video is not None:
-                peer.addTrack(video)
-            if source is not None and sink is not None:
+                peer.connection.addTrack(video)
+            if calling:
                 await source.start()
-                speaking = True
-                peer.addTrack(SourceTrack(source))  # sendrecv: the core's audio comes back on it
-            await peer.setLocalDescription(await peer.createOffer())
-            local = peer.localDescription
-            response = await http.post(
-                f"/satellites/{device_id}/media",
-                json={"session": session, "sdp": local.sdp, "type": local.type},
-                headers={"Authorization": f"Bearer {token}"},
-            )
-            if response.status_code in (401, 403):
-                raise SessionRefused(response.text)
-            answer = response.raise_for_status().json()
-            await peer.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
-            await ended.wait()
+                peer.connection.addTrack(SourceTrack(source))  # sendrecv: the core's audio comes back on it
+            refused = {401: SessionRefused, 403: SessionRefused}
+            await peer.carry(http, f"/satellites/{device_id}/media", token, {"session": session}, refused=refused)
         finally:
             await peer.close()
-            for player in players:
-                player.cancel()
-            await asyncio.gather(*players, return_exceptions=True)
-            if speaking:
-                assert source is not None
+            if calling:
                 await source.close()
+
+
+class _Peer:
+    """One peer connection the device offers to the core: `carry` holds it until it fails or closes, `close` ends it
+    and what plays its incoming tracks."""
+
+    def __init__(self, ice: list[RTCIceServer], player: Callable[[MediaStreamTrack], Awaitable[None] | None]) -> None:
+        self.connection = RTCPeerConnection(RTCConfiguration(iceServers=ice))
+        self._ended = asyncio.Event()
+        self._players: set[asyncio.Future[None]] = set()
+
+        @self.connection.on("track")
+        def incoming(track: MediaStreamTrack) -> None:
+            if (playing := player(track)) is not None:
+                self._players.add(asyncio.ensure_future(playing))
+
+        @self.connection.on("connectionstatechange")
+        def state() -> None:
+            if self.connection.connectionState in {"failed", "closed"}:
+                self._ended.set()
+
+    async def carry(
+        self,
+        http: httpx.AsyncClient,
+        path: str,
+        token: str,
+        body: dict[str, str],
+        *,
+        refused: Mapping[int, type[Exception]],
+    ) -> None:
+        """Offer at `path` with `body`; `refused` names what an answer's status means the core will not connect."""
+        await self.connection.setLocalDescription(await self.connection.createOffer())
+        local = self.connection.localDescription
+        response = await http.post(
+            path, json=body | {"sdp": local.sdp, "type": local.type}, headers={"Authorization": f"Bearer {token}"}
+        )
+        if (refusal := refused.get(response.status_code)) is not None:
+            raise refusal(response.text)
+        answer = response.raise_for_status().json()
+        await self.connection.setRemoteDescription(RTCSessionDescription(sdp=answer["sdp"], type=answer["type"]))
+        await self._ended.wait()
+
+    async def close(self) -> None:
+        await self.connection.close()
+        for player in self._players:
+            player.cancel()
+        await asyncio.gather(*self._players, return_exceptions=True)
 
 
 class _Drain(AudioSink):
