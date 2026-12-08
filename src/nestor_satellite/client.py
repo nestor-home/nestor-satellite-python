@@ -25,6 +25,7 @@ software in `update`.
 import asyncio
 import contextlib
 import functools
+import importlib.util
 import json
 import logging
 import os
@@ -591,12 +592,13 @@ def _methods(
     display: Display | None, voice: object | None, camera: Camera | None, enrolls_by: Iterable[PairingMethod]
 ) -> tuple[PairingMethod, ...]:
     """What a person can pair this device with: provisioning always, and what its outputs and inputs allow.
-    A QR code is declared only with a camera to read it: the SDK reads it, a driver cannot claim it."""
+    A QR code is declared only with a camera and the `qr` extra to read it: the SDK reads it, a driver cannot claim
+    it, and a camera that only films pairs another way."""
     inputs = set(enrolls_by)
     if not inputs <= {PairingMethod.INPUT}:
         raise ValueError("enrolls_by takes PairingMethod.INPUT only: the others follow from the outputs and the camera")
     offered = inputs | {PairingMethod.PROVISIONING}
     offered |= {PairingMethod.DISPLAY} if display is not None else set()
     offered |= {PairingMethod.SPEECH} if voice is not None else set()
-    offered |= {PairingMethod.QR} if camera is not None else set()
+    offered |= {PairingMethod.QR} if camera is not None and importlib.util.find_spec("zxingcpp") else set()
     return tuple(m for m in PairingMethod if m in offered)

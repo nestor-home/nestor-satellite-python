@@ -5,6 +5,7 @@ core closes it."""
 import asyncio
 import contextlib
 import logging
+import sys
 import wave
 from collections.abc import AsyncGenerator
 from importlib.resources import files
@@ -26,6 +27,7 @@ from nestor_satellite import (
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    VIDEO_CAPTURE,
     Body,
     Camera,
     CapabilityNotAllowed,
@@ -128,6 +130,15 @@ def test_a_qr_code_is_declared_only_with_a_camera_to_read_it(tmp_path: Path) -> 
         with pytest.raises(ValueError, match="enrolls_by"):
             satellite(tmp_path, enrolls_by=[method])
     assert PairingMethod.QR not in satellite(tmp_path, enrolls_by=[PairingMethod.INPUT]).manifest.pairing_methods
+
+
+def test_a_camera_without_the_qr_reader_films_but_offers_no_qr_pairing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(sys.modules, "zxingcpp", None)  # the `qr` extra is not installed
+    filming = satellite(tmp_path, camera=Lens())
+    assert PairingMethod.QR not in filming.manifest.pairing_methods, "it could not read the code it offers"
+    assert VIDEO_CAPTURE in {c.name for c in filming.manifest.capabilities}
 
 
 def test_a_pairing_uri_in_the_environment_says_where_the_core_is(tmp_path: Path) -> None:
