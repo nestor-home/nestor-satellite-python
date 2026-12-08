@@ -18,7 +18,7 @@ from faster_whisper import WhisperModel
 
 from nestor_satellite.audio import RecordingSink
 from nestor_satellite.i18n import LANGUAGES, Messages
-from nestor_satellite.speech import SpokenCode
+from nestor_satellite.speech import RecordedVoice
 
 RATE = 16_000
 
@@ -29,8 +29,8 @@ async def announce(lang: str, code: str) -> np.ndarray:
     async def no_wait(_s: float) -> None:
         await asyncio.sleep(0)
 
-    voice = SpokenCode(sink, Messages(lang), sleep=no_wait)
-    voice.say(code)
+    voice = RecordedVoice(sink, Messages(lang), sleep=no_wait)
+    voice.say_code(code)
     await voice.finished()
     return np.frombuffer(bytes(sink.played), np.int16).astype(np.float32) / 32768
 

@@ -1,7 +1,8 @@
 """Messages on the link, one WebSocket text frame each: a JSON envelope `{"type", "id", "at", "payload"}`.
 
-The satellite sends `hello` first (its manifest and token), then `ack`s, observations, typed text,
-`update.status` and `media.snapshot`; the core sends `welcome` and `intent.*` (`intent.media.*` included). A message
+The satellite sends `hello` first (its manifest and token), then `ack`s, observations (`observation.wake` and
+`observation.wake.cancelled` included), typed text, `update.status` and `media.snapshot`; the core sends `welcome` and
+`intent.*` (`intent.media.*`, `intent.listen` and `intent.sleep` included). A message
 type this SDK does not know is ignored, so a newer core does not break an older driver; a known type with an invalid
 payload is a `ProtocolError`.
 """
@@ -12,12 +13,13 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState
+from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState, WakeBy
 
 TYPED_MAX = 4000  # characters a person types in one go (`input.text`)
 SHOWN_MAX = 16000  # characters of one message of the assistant (`intent.text`)
 SESSION_MAX = 64  # characters of a media session's id
 LASTING_MAX_S = 3600  # the longest a media session may last
+WORD_MAX = 64  # characters of a wake word
 SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snapshot`): about 3 MB of JPEG
 
 
@@ -41,6 +43,23 @@ def person_detected(count: int, confidence: float) -> dict[str, Any]:
 
 def speech_activity(active: bool) -> dict[str, Any]:
     return envelope("observation.speech.activity", {"active": bool(active)})
+
+
+def wake(by: WakeBy, word: str | None = None, score: float | None = None) -> dict[str, Any]:
+    """The device woke (W2, W3, W5): by its `word`, heard with `score`; by a manual action or the core's
+    `intent.listen`, with neither."""
+    if (by is WakeBy.WORD) != (word is not None and score is not None):
+        raise ProtocolError("a word and its score go with a wake by word, and only with it")
+    if word is None or score is None:
+        return envelope("observation.wake", {"by": by.value})
+    if not 0 < len(word) <= WORD_MAX:
+        raise ProtocolError(f"a wake word holds 1 to {WORD_MAX} characters")
+    return envelope("observation.wake", {"by": by.value, "word": word, "score": _unit(score)})
+
+
+def wake_cancelled() -> dict[str, Any]:
+    """A person cut the device off while it was awake (W4)."""
+    return envelope("observation.wake.cancelled", {})
 
 
 def text_input(text: str) -> dict[str, Any]:
@@ -103,6 +122,19 @@ class TextIntent:
 
 
 @dataclass(frozen=True, slots=True)
+class ListenIntent:
+    """Listen for the answer to what the core just said aloud (W5)."""
+
+
+@dataclass(frozen=True, slots=True)
+class SleepIntent:
+    """Back to sleep (W4), whatever the reason the core gives: the device has nothing to do with it."""
+
+
+type WakeIntent = ListenIntent | SleepIntent
+
+
+@dataclass(frozen=True, slots=True)
 class UpdateIntent:
     version: str  # a person asks for it: installed only if it is the newer version the device found
 
@@ -129,7 +161,16 @@ class SnapshotIntent:
 
 
 type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent
-type Intent = BehaviorIntent | ExpressionIntent | BeatIntent | IdentifyIntent | TextIntent | UpdateIntent | MediaIntent
+type Intent = (
+    BehaviorIntent
+    | ExpressionIntent
+    | BeatIntent
+    | IdentifyIntent
+    | TextIntent
+    | UpdateIntent
+    | MediaIntent
+    | WakeIntent
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +223,10 @@ def parse(data: Any) -> Received:
                 message = MediaCloseIntent(_session(payload["session"]))
             case "intent.media.snapshot":
                 message = SnapshotIntent()
+            case "intent.listen":
+                message = ListenIntent()
+            case "intent.sleep":
+                message = SleepIntent()
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

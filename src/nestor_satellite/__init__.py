@@ -1,6 +1,7 @@
 """Write a Nestor satellite in Python: pair with the core, hold its link, talk in writing, aloud
 (WebRTC audio, the `voice` extra) or both, carry out its intents, report observations, film and take
-calls in the sessions a person opens (the `video` extra) and update itself when a person asks,
+calls in the sessions a person opens (the `video` extra), wake on a word or a manual action before sending its
+microphone (the `wake` extra for the word) and update itself when a person asks,
 following the `nestor.satellite/1` protocol."""
 
 from nestor_satellite.audio import AudioSink, AudioSource, RecordingSink, SilenceSource
@@ -50,9 +51,11 @@ from nestor_satellite.protocol import (
     ProtocolError,
     Software,
     UpdateState,
+    WakeBy,
 )
 from nestor_satellite.pypi import PypiUpdater, UpdateFailed
 from nestor_satellite.update import Updater
+from nestor_satellite.wake import Detection, VoiceActivity, WakeWord, Waking
 
 __all__ = [
     "AUDIO_CAPTURE",
@@ -78,6 +81,7 @@ __all__ = [
     "Camera",
     "Capability",
     "CapabilityNotAllowed",
+    "Detection",
     "Device",
     "Display",
     "Enrollment",
@@ -104,6 +108,10 @@ __all__ = [
     "UpdateState",
     "Updater",
     "Voice",
+    "VoiceActivity",
+    "WakeBy",
+    "WakeWord",
+    "Waking",
     "normalize_enrollment_code",
     "parse_pairing_uri",
     "read_qr",

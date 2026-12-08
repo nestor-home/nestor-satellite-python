@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import sys
 from pathlib import Path
@@ -12,15 +13,23 @@ from nestor_satellite import (
     AUDIO_PLAYBACK,
     PAIRING_CODE,
     PAIRING_URI,
+    SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
     CapabilityNotAllowed,
+    Device,
+    Manifest,
     PairingFailed,
     PairingMethod,
     Satellite,
+    SilenceSource,
+    TokenStore,
+    Waking,
     cli,
+    pypi,
     wire,
 )
+from nestor_satellite.i18n import Messages
 
 
 @pytest.fixture(autouse=True)
@@ -177,3 +186,134 @@ def test_a_managed_command_can_be_updated_from_nestor(tmp_path: Path) -> None:
     assert "device.update" in managed.manifest.names
     assert managed.manifest.to_json()["software"]["name"] == "nestor-satellite"
     assert "device.update" not in cli.build(cli.parse([*common, "--text", "--no-voice"])).manifest.names
+
+
+@pytest.mark.parametrize(
+    ("flags", "extras"),
+    [
+        (["--text", "--no-voice"], ""),
+        ([], "[sounddevice,voice]"),
+        (["--wake-word", "hey_jarvis"], "[sounddevice,voice,wake]"),
+    ],
+    ids=["in writing", "aloud", "with a wake word"],
+)
+async def test_an_update_from_nestor_keeps_what_the_command_runs_with(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str], extras: str
+) -> None:
+    installed: list[str] = []
+
+    async def pip(command: list[str], timeout_s: float) -> bool:
+        installed.append(command[-1])
+        return True
+
+    monkeypatch.setattr(pypi, "_run", pip)
+    monkeypatch.setattr(pypi.shutil, "which", lambda _: None)
+    common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t"), "--managed"]
+    updates = cli.build(cli.parse([*common, *flags])).updates
+    assert updates is not None
+    await updates.updater.install("99.0.0")
+    assert installed[0] == f"nestor-satellite{extras}==99.0.0"
+
+
+def test_a_wake_word_brings_its_detectors_and_says_people_speak(tmp_path: Path) -> None:
+    common = ["run", "--core", "http://n:8471", "--room", "salon", "--token-file", str(tmp_path / "t")]
+    listening = cli.build(cli.parse([*common, "--wake-word", "hey_jarvis", "--wake-threshold", "0.9"]))
+    assert SPEECH_ACTIVITY in listening.manifest.names
+    with pytest.raises(ValueError, match="need the voice"):
+        cli.build(cli.parse([*common, "--no-voice", "--text", "--enter-to-talk"]))
+    with pytest.raises(ValueError, match="goes with --wake-word"):
+        cli.build(cli.parse([*common, "--enter-to-talk", "--wake-threshold", "0.8"]))
+
+
+def test_a_satellite_nothing_wakes_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def run(self: Satellite) -> None:
+        return None
+
+    monkeypatch.setattr(Satellite, "run", run)
+    common = ["run", "--core", "http://h:8471", "--room", "salon", "--lang", "en", "--token-file", str(tmp_path / "t")]
+    cli.main(common)
+    assert "only right after a question" in caplog.text
+    caplog.clear()
+    cli.main([*common, "--enter-to-talk"])
+    assert "only right after a question" not in caplog.text
+
+
+async def test_enter_wakes_the_satellite_and_cuts_it_off_typed_text_still_goes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli.sys, "stdin", Lines("", "Bonjour", "", "", "fin"))
+    args = cli.parse(["run", "--core", "http://n:8471", "--room", "bureau", "--token-file", str(tmp_path / "t"),
+                      "--text", "--enter-to-talk"])  # fmt: skip
+    done: list[str] = []
+    state = {"audio": False, "awake": False}  # the first wake finds no audio yet
+
+    def wake(self: Satellite) -> bool:
+        done.append("wake")
+        state["awake"], state["audio"] = state["audio"], True
+        return state["awake"]
+
+    def cancel(self: Satellite) -> bool:
+        done.append("cancel")
+        was, state["awake"] = state["awake"], False
+        return was
+
+    def send_text(self: Satellite, text: str) -> bool:
+        done.append(text)
+        return True
+
+    async def run(self: Satellite) -> None:
+        while done[-1:] != ["fin"]:
+            await asyncio.sleep(0.01)
+
+    for name, method in (("wake", wake), ("cancel", cancel), ("send_text", send_text), ("run", run)):
+        monkeypatch.setattr(Satellite, name, method)
+    await cli.serve(cli.build(args), typing=True, talking=True)
+    assert done == ["cancel", "wake", "Bonjour", "cancel", "wake", "cancel", "fin"]
+
+
+def test_a_wake_word_without_the_wake_extra_says_which_extra_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "pymicro_wakeword", None)
+    monkeypatch.delitem(sys.modules, "nestor_satellite.detectors", raising=False)
+    with pytest.raises(RuntimeError, match=r"nestor-satellite\[wake\]"):
+        cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon", "--wake-word", "hey_jarvis"]))
+
+
+def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -> None:
+    shown = cli.Shown(Messages("fr"))
+    for state in Waking:
+        shown.waking(state)
+    assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute."]
+
+
+def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(tmp_path: Path) -> None:
+    def satellite(argv: list[str], wake_word: str | None) -> Satellite:
+        parser = argparse.ArgumentParser(prog="my-robot")
+        cli.add_audio_arguments(parser, wake_word=wake_word)
+        options = cli.audio_options(parser.parse_args(argv))
+        robot = Manifest(Device("robot", "robot", "salon"))
+        return Satellite("http://n:8471", robot, tokens=TokenStore(tmp_path / "t"), environ={}, **options)
+
+    robot = satellite(["--input-device", "2", "--wake-threshold", "0.9"], wake_word="hey_jarvis")
+    assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
+    assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
+    with pytest.raises(ValueError, match="goes with --wake-word"):
+        satellite(["--wake-threshold", "0.9"], wake_word=None)
+
+
+async def test_a_driver_that_wraps_the_satellite_is_served_with_its_own_run(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(cli.sys, "stdin", Lines(""))
+    satellite = Satellite("http://n:8471", Manifest(Device("robot", "robot", "salon")),
+                          tokens=TokenStore(tmp_path / "t"), environ={}, source=SilenceSource())  # fmt: skip
+    woken: list[bool] = []
+    monkeypatch.setattr(Satellite, "wake", lambda self: woken.append(True) or True)
+
+    async def run() -> None:  # the driver's own: its robot, then the satellite
+        while not woken:
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(cli.serve(satellite, talking=True, run=run()), 5)
+    assert woken == [True]

@@ -2,7 +2,7 @@ from typing import Any
 
 import pytest
 
-from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, wire
+from nestor_satellite import Capability, Device, Expression, Manifest, ProtocolError, WakeBy, wire
 
 
 def message(kind: str, payload: Any) -> dict[str, Any]:
@@ -100,3 +100,27 @@ def test_typed_text_out_of_bounds_is_refused_before_it_is_sent(text: Any) -> Non
 def test_a_manifest_that_the_core_would_refuse_cannot_be_built(build: Any) -> None:
     with pytest.raises(ProtocolError):
         build()
+
+
+def test_the_core_asks_to_listen() -> None:
+    assert wire.parse(message("intent.listen", {})).message == wire.ListenIntent()
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [{"reason": "no_speech"}, {"reason": "bored"}, {}],
+    ids=["a known reason", "a reason of a newer core", "no reason"],
+)
+def test_the_core_puts_it_to_sleep_whatever_the_reason(payload: dict[str, str]) -> None:
+    assert wire.parse(message("intent.sleep", payload)).message == wire.SleepIntent()
+
+
+@pytest.mark.parametrize(
+    ("by", "word", "score"),
+    [(WakeBy.MANUAL, "Hey Jarvis", 0.9), (WakeBy.WORD, None, None), (WakeBy.WORD, "Hey Jarvis", None),
+     (WakeBy.WORD, "", 0.9), (WakeBy.WORD, "x" * 65, 0.9), (WakeBy.WORD, "Hey Jarvis", 1.2)],
+    ids=["a word with a manual wake", "no word", "no score", "an empty word", "a word too long", "a score above 1"],
+)  # fmt: skip
+def test_a_wake_off_contract_is_refused_before_it_is_sent(by: WakeBy, word: Any, score: Any) -> None:
+    with pytest.raises(ProtocolError):
+        wire.wake(by, word, score)

@@ -5,7 +5,9 @@ core closes it."""
 import asyncio
 import contextlib
 import logging
+import wave
 from collections.abc import AsyncGenerator
+from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +28,7 @@ from nestor_satellite import (
     Body,
     Camera,
     CapabilityNotAllowed,
+    Detection,
     Device,
     Display,
     EnrollmentOutcome,
@@ -38,10 +41,14 @@ from nestor_satellite import (
     Satellite,
     SilenceSource,
     TokenStore,
+    VoiceActivity,
+    WakeWord,
+    Waking,
     wire,
 )
 
-from .core import Core
+from .core import Core, Session
+from .room import Hum
 
 DEVICE = Device("capteur-entree", "esp32", "entree")
 URI = "nestor+https://nestor.example.org/proxy/?code=K7QF-2M9X"
@@ -51,6 +58,11 @@ class Screen(Display):
     def show(self, text: str, code: str | None = None) -> None: ...
 
     def clear(self) -> None: ...
+
+
+class Quiet(VoiceActivity):
+    def speech(self, pcm: bytes, sample_rate: int) -> bool:
+        return False
 
 
 def satellite(tmp_path: Path, *capabilities: str, core: str | None = "http://127.0.0.1:9", **options: Any) -> Satellite:
@@ -94,8 +106,9 @@ def test_without_a_speaker_or_with_a_screen_the_code_is_not_spoken(tmp_path: Pat
         ({"text_input": True}, {TEXT_INPUT}),
         ({"source": SilenceSource()}, {AUDIO_CAPTURE}),
         ({"sink": RecordingSink()}, {AUDIO_PLAYBACK}),
+        ({"source": SilenceSource(), "vad": Quiet()}, {AUDIO_CAPTURE, SPEECH_ACTIVITY}),
     ],
-    ids=["nothing", "a text display", "typing", "a microphone", "a speaker"],
+    ids=["nothing", "a text display", "typing", "a microphone", "a speaker", "a voice activity"],
 )
 def test_text_and_audio_capabilities_follow_from_what_the_satellite_is_given(
     tmp_path: Path, options: dict[str, Any], declared: set[str]
@@ -103,7 +116,7 @@ def test_text_and_audio_capabilities_follow_from_what_the_satellite_is_given(
     assert satellite(tmp_path, IDENTIFY, **options).manifest.names == declared | {IDENTIFY}
 
 
-@pytest.mark.parametrize("claimed", [TEXT_DISPLAY, TEXT_INPUT, AUDIO_CAPTURE, AUDIO_PLAYBACK])
+@pytest.mark.parametrize("claimed", [TEXT_DISPLAY, TEXT_INPUT, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY])
 def test_a_manifest_cannot_claim_text_or_audio_the_satellite_was_not_given(tmp_path: Path, claimed: str) -> None:
     with pytest.raises(ValueError, match="follow from what the satellite is given"):
         satellite(tmp_path, claimed)
@@ -156,10 +169,9 @@ async def test_a_paired_satellite_has_nothing_to_enroll(tmp_path: Path) -> None:
 
 
 def test_an_observation_needs_its_capability_declared(tmp_path: Path) -> None:
-    sensor = satellite(tmp_path, PERSON_DETECTION)
     with pytest.raises(CapabilityNotAllowed):
-        sensor.speech_activity(True)
-    assert sensor.person_detected(1, 0.9) is False, "not connected: nothing is queued"
+        satellite(tmp_path, IDENTIFY).person_detected(1, 0.9)
+    assert satellite(tmp_path, PERSON_DETECTION).person_detected(1, 0.9) is False, "not connected: nothing is queued"
 
 
 def test_typed_text_needs_typing_given_and_allowed(tmp_path: Path) -> None:
@@ -173,15 +185,24 @@ def test_typed_text_needs_typing_given_and_allowed(tmp_path: Path) -> None:
 
 
 def test_an_observation_the_household_did_not_allow_is_refused(tmp_path: Path) -> None:
-    sensor = satellite(tmp_path, PERSON_DETECTION, SPEECH_ACTIVITY)
-    sensor.welcome = wire.Welcome(DEVICE.id, "entree", frozenset({SPEECH_ACTIVITY}))
+    sensor = satellite(tmp_path, PERSON_DETECTION, IDENTIFY)
+    sensor.welcome = wire.Welcome(DEVICE.id, "entree", frozenset({IDENTIFY}))
     with pytest.raises(CapabilityNotAllowed):
         sensor.person_detected(1, 0.9)
-    assert sensor.speech_activity(False) is False
+
+
+def recorded(path: str) -> bytes:
+    """A clip of the SDK's recorded voice (16 kHz)."""
+    with files("nestor_satellite").joinpath("voice", path).open("rb") as file, wave.open(file) as clip:
+        return clip.readframes(clip.getnframes())
+
+
+UNREACHABLE_FR = recorded("fr/je-n-arrive-pas-a-joindre-nestor-pour-le-moment.wav")
 
 
 class CountingSource(SilenceSource):
     def __init__(self) -> None:
+        super().__init__()
         self.opened = self.closed = 0
 
     async def start(self) -> None:
@@ -207,17 +228,24 @@ async def test_an_unreachable_core_is_retried_until_cancelled_and_audio_is_relea
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     source, sink = CountingSource(), CountingSink()
+    sink.sample_rate = 16_000  # the clips' own rate
     speaker = satellite(tmp_path, source=source, sink=sink, display=Screen(), backoff_s=(0.01, 0.05), locale="fr")
     running = asyncio.create_task(speaker.run())
     async with asyncio.timeout(10):
         while caplog.text.count("La liaison avec Nestor a échoué") < 3:
             await asyncio.sleep(0.01)
     assert not running.done(), "a core that is down is not a reason to stop"
+    assert not speaker.wake(), "woken, it cannot reach Nestor"
+    async with asyncio.timeout(10):
+        while len(sink.played) < len(UNREACHABLE_FR):
+            await asyncio.sleep(0.01)
+    assert bytes(sink.played) == UNREACHABLE_FR, "it says so itself, in its language"
+    assert speaker.waking is Waking.ASLEEP
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
     assert (sink.opened, sink.closed) == (1, 1)
-    assert source.opened == 0, "the microphone opens for an audio connection only"
+    assert (source.opened, source.closed) == (1, 1), "the microphone, open for the satellite's life to hear its word"
     assert "Pairing code" not in caplog.text
 
 
@@ -391,7 +419,7 @@ async def test_failed_audio_is_offered_again_and_a_refused_token_pairs_again(
             async with asyncio.timeout(10):
                 while not core.service.pending():  # 401 on the next offer: it asks for a device code
                     await asyncio.sleep(0.02)
-    assert source.opened >= 2 and source.opened == source.closed, "the microphone, for each offer only"
+    assert source.opened == source.closed == 1, "the microphone, open for the satellite's life, not for each offer"
     assert "Nestor no longer knows this device" in caplog.text
 
 
@@ -408,3 +436,107 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
         with pytest.raises(OSError, match="busy"):
             await webrtc.WebRtcAudio().connect(http, "enceinte", "nst1_x", source=Refused(), sink=None)
     assert not peers, "no peer connection is opened for a microphone that failed"
+
+
+# Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
+
+
+class WakingWatcher(Body):
+    def __init__(self) -> None:
+        self.states: list[Waking] = []
+
+    def waking(self, state: Waking) -> None:
+        self.states.append(state)
+
+
+async def heard(session: Session, loud: bool, frames: int = 100) -> bool:
+    """Whether the core hears the room (`loud`) or silence from the device within its next `frames`."""
+    for _ in range(frames):
+        [received] = await session.frames("audio", 1)
+        if bool(abs(received.to_ndarray()).max() > 1000) is loud:
+            return True
+    return False
+
+
+async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores_sleep(tmp_path: Path) -> None:
+    body = WakingWatcher()
+    async with Core(voice=True).serving() as core:
+        device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
+                        display=Screen(), body=body)  # fmt: skip
+        async with running(device):
+            link = await core.next_link()
+            assert core.voice is not None
+            session = await core.voice.next()
+            assert not await heard(session, loud=True, frames=50), "asleep: silence only (W1)"
+            assert device.wake()
+            assert (await link.next_of("observation.wake"))["payload"] == {"by": "manual"}
+            assert await heard(session, loud=True), "awake: the room (W3)"
+            await link.send_raw("intent.sleep", {"reason": "answered"}, id="sleep-1")
+            assert (await link.next_of("ack"))["payload"] == {"of": "sleep-1"}
+            assert await heard(session, loud=False)
+            assert not await heard(session, loud=True, frames=25), "asleep again (W4)"
+            await link.send_raw("intent.listen", {}, id="listen-1")
+            assert (await link.next_of("ack"))["payload"] == {"of": "listen-1"}
+            assert device.waking is Waking.ASLEEP, "the core said nothing aloud: it cannot open the microphone (W5)"
+            core.voice.talking = True  # a question, played on the device
+            await asyncio.sleep(0.5)
+            core.voice.talking = False
+            await link.send_raw("intent.listen", {}, id="listen-2")
+            assert (await link.next_of("observation.wake"))["payload"] == {"by": "listen"}, "it confirms (W5)"
+            assert await heard(session, loud=True), "right after its question, the core listens (W5)"
+            assert device.cancel()
+            assert (await link.next_of("observation.wake.cancelled"))["payload"] == {}
+            assert device.wake()
+            await link.close(1001)
+            async with asyncio.timeout(5):
+                while device.waking is not Waking.ASLEEP:
+                    await asyncio.sleep(0.01)
+    awake, asleep = Waking.AWAKE, Waking.ASLEEP
+    assert body.states == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
+
+
+async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    sink = RecordingSink(16_000)
+    async with Core(voice=True).serving() as core:
+        uri = await core.enrollment([AUDIO_PLAYBACK])
+        device = linked(core, tmp_path, uri, source=Hum(), sink=sink, display=Screen())
+        async with running(device):
+            await core.next_link()
+            async with asyncio.timeout(5):
+                while device.welcome is None:
+                    await asyncio.sleep(0.01)
+            assert not device.wake()
+            await asyncio.sleep(0.3)
+    assert "does not take this device's microphone" in caplog.text
+    assert "cannot be reached" not in caplog.text
+    assert not any(sink.played), "it says nothing aloud"
+
+
+def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(tmp_path: Path) -> None:
+    with pytest.raises(CapabilityNotAllowed):
+        satellite(tmp_path).wake()
+    with pytest.raises(ValueError, match="give the microphone"):
+        satellite(tmp_path, vad=Quiet())
+
+
+async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tmp_path: Path) -> None:
+    heard: list[tuple[str, int, int]] = []
+
+    class Word(WakeWord):
+        def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
+            heard.append(("word", len(pcm), sample_rate))
+            return None
+
+    class Activity(VoiceActivity):
+        def speech(self, pcm: bytes, sample_rate: int) -> bool:
+            heard.append(("vad", len(pcm), sample_rate))
+            return False
+
+    device = satellite(tmp_path, source=Hum(), sink=RecordingSink(), wake_word=Word(), vad=Activity())  # 48 kHz
+    async with running(device):
+        async with asyncio.timeout(5):
+            while len(heard) < 20:
+                await asyncio.sleep(0.01)
+    assert {(rate, size) for _, size, rate in heard[5:]} == {(16_000, 640)}, "20 ms at 16 kHz, once the filter is full"

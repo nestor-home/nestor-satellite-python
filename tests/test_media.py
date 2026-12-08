@@ -202,6 +202,56 @@ async def test_the_voice_with_the_assistant_steps_aside_during_a_call_and_comes_
             await until(lambda: core.audio_offers > during)
 
 
+async def test_a_call_hung_up_can_be_followed_at_once_by_another(tmp_path: Path) -> None:
+    class Slow(Lens):
+        async def close(self) -> None:
+            await asyncio.sleep(0.5)  # the camera takes its time to switch off after the first call
+            await super().close()
+
+    async with Core().serving() as core:
+        satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Slow(), source=SilenceSource(),
+                           sink=RecordingSink())  # fmt: skip
+        async with running(satellite):
+            link = await core.next_link()
+            core.relay.opened |= {"first", "second"}
+            await link.send(opening("first", video=True, audio=True))
+            first = await core.relay.next()
+            await first.frames("audio", 1)
+            await link.send(server.MediaCloseIntent(session="first"))
+            await first.ended()
+            await link.send(opening("second", video=False, audio=True))
+            second = await core.relay.next(timeout_s=5)
+            await second.frames("audio", 3)
+            assert second.id == "second"
+
+
+async def test_the_voice_comes_back_only_once_every_call_has_closed(tmp_path: Path) -> None:
+    class Slow(Lens):
+        async def close(self) -> None:
+            await asyncio.sleep(1.0)  # the camera takes its time to switch off after the first call
+            await super().close()
+
+    async with Core().serving() as core:
+        satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Slow(), source=SilenceSource(),
+                           sink=RecordingSink())  # fmt: skip
+        async with running(satellite):
+            link = await core.next_link()
+            await until(lambda: core.audio_offers >= 1)
+            core.relay.opened.add("first")
+            await link.send(opening("first", video=True, audio=True))
+            first = await core.relay.next()
+            await first.frames("audio", 1)
+            during = core.audio_offers
+            await link.send(server.MediaCloseIntent(session="first"))
+            await first.ended()
+            await link.send(opening("second", video=False, audio=True))
+            await link.send(server.MediaCloseIntent(session="second"))  # hung up before it connected
+            await asyncio.sleep(0.5)
+            assert core.audio_offers == during, "the first call is still closing"
+            await until(lambda: core.audio_offers > during)
+    assert core.relay.offers == ["first"]
+
+
 @pytest.mark.parametrize("allowed", [True, False], ids=["allowed to film", "not allowed"])
 async def test_a_still_picture_is_sent_when_asked_by_a_device_allowed_to_film(tmp_path: Path, allowed: bool) -> None:
     async with Core().serving() as core:

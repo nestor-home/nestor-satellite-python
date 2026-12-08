@@ -17,9 +17,10 @@ from collections.abc import Callable
 import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
-from av import AudioFrame, AudioResampler
+from av import AudioFrame
 
 from nestor_satellite.audio import AudioSink, AudioSource, SilenceSource
+from nestor_satellite.resampling import Resampler, frame
 
 
 class TokenRefused(Exception):
@@ -50,25 +51,25 @@ class SourceTrack(MediaStreamTrack):
         elif (wait := self._started + self._samples / rate - time.monotonic()) > 0:
             await asyncio.sleep(wait)
         pcm = await self._source.read()
-        frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
-        frame.planes[0].update(pcm)
-        frame.sample_rate, frame.pts, frame.time_base = rate, self._samples, fractions.Fraction(1, rate)
+        out = frame(pcm, rate)
+        out.pts, out.time_base = self._samples, fractions.Fraction(1, rate)
         self._samples += len(pcm) // 2
-        return frame
+        return out
 
 
-async def play(track: MediaStreamTrack, sink: AudioSink, *, on_frame: Callable[[], None] | None = None) -> None:
-    """Feed an incoming WebRTC track to `sink`, resampled to its rate, until the track ends."""
-    resampler = AudioResampler(format="s16", layout="mono", rate=sink.sample_rate)
+async def play(track: MediaStreamTrack, sink: AudioSink, *, on_played: Callable[[bytes], None] | None = None) -> None:
+    """Feed an incoming WebRTC track to `sink`, resampled to its rate, until the track ends; `on_played` sees each
+    chunk as it is played."""
+    resampler = Resampler(sink.sample_rate)
     while True:
         try:
-            frame = await track.recv()
+            received = await track.recv()
         except MediaStreamError:
             return
-        if on_frame is not None:
-            on_frame()
-        for mono in resampler.resample(frame):  # ty: ignore[invalid-argument-type]
-            await sink.write(bytes(mono.planes[0])[: mono.samples * 2])
+        if pcm := resampler.frame(received):  # ty: ignore[invalid-argument-type]
+            if on_played is not None:
+                on_played(pcm)
+            await sink.write(pcm)
 
 
 class WebRtcAudio:
@@ -86,11 +87,11 @@ class WebRtcAudio:
         *,
         source: AudioSource | None,
         sink: AudioSink | None,
-        on_frame: Callable[[], None] | None = None,
+        on_played: Callable[[bytes], None] | None = None,
     ) -> None:
-        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: the
-        microphone, opened for this connection only (silence without one: the core's turn taking
-        expects a stream); `sink`: where the core's voice is played (dropped without one)."""
+        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: what goes out,
+        started and closed with this connection (silence without one: the core's turn taking expects a stream);
+        `sink`: where the core's voice is played (dropped without one)."""
         microphone = source or SilenceSource()
         await microphone.start()  # a microphone that cannot open fails the offer before any connection
         peer = RTCPeerConnection(RTCConfiguration(iceServers=self._ice))
@@ -99,7 +100,7 @@ class WebRtcAudio:
 
         @peer.on("track")
         def incoming(track: MediaStreamTrack) -> None:
-            players.add(asyncio.ensure_future(play(track, sink or _Drain(), on_frame=on_frame)))
+            players.add(asyncio.ensure_future(play(track, sink or _Drain(), on_played=on_played)))
 
         @peer.on("connectionstatechange")
         def state() -> None:

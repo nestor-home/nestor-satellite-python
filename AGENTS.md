@@ -24,7 +24,7 @@ src/nestor_satellite/
 ├── codes.py      enrollment codes (Crockford base32) and pairing URIs (nestor+http://…/?code=…)
 ├── pairing.py    Pairing: device code or enrollment code, Display / Voice ports, TokenStore (token and
 │                 refused code hashes, mode 600)
-├── speech.py     SpokenCode: the device code said from the recorded clips in voice/ (`voice` extra)
+├── speech.py     RecordedVoice: the device code and a few sentences said from the clips in voice/ (`voice` extra)
 ├── camera.py     Camera port, Frame, AvCamera (PyAV), OpenCvCamera, PiCamera (Picamera2), PatternCamera,
 │                 read_qr (ZXing-C++, the `qr` extra): enrollment.qr and video.capture
 ├── i18n.py       Messages: what people read and hear, from locales/<lang>/satellite.ftl (en, fr)
@@ -36,8 +36,13 @@ src/nestor_satellite/
 ├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
+├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and
+│                 VoiceActivity ports, Waking (what the body shows)
+├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
+│                 and the detectors (the microphone resampled once for both)
+├── detectors.py  MicroWakeWord (microWakeWord, pymicro-wakeword) and SileroVad (pysilero-vad): the `wake` extra
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
-└── cli.py        nestor-satellite run
+└── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
 tests/            behaviour tests, including the server's black-box conformance suite
 ```
@@ -62,20 +67,24 @@ tests/            behaviour tests, including the server's black-box conformance 
    refused enrollment code is never sent again, `429` waits `Retry-After`. Pairing methods are
    derived from the outputs and inputs a driver gives, never declared by hand.
 7. **The voice clips are owned here.** `voice/` is recorded by `uv run --with kokoro-onnx==0.6.1 python
-   scripts/voice.py` from `device-code-spoken`: change that sentence, record again, measure with
-   `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
+   scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record
+   again, measure with `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
    licence allows redistribution, written in `voice/LICENSE`.
 8. **Voice is an extra.** The base package (pairing, link, text, intents, observations) never imports
    aiortc or PyAV (tested): `webrtc.py`, `video.py` and `speech.py` are imported only when a source,
    a sink or a camera is given. Text, audio and video capabilities follow from what the satellite is
    given, never declared by hand.
-11. **Media sessions keep M1 to M4 in the SDK** (`media.py`): a connection only for an
-   `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
-   link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
 9. **A method is declared only when the SDK carries it out**: `enrollment.qr` only with a `camera`
    the SDK reads QR codes from, `device_code.speech` only with a voice or a speaker.
 10. **Every sentence for people goes through the catalogues** (`locales/en`, `locales/fr`, same
    messages and variables, short, no em-dash). The core's English `detail` is never shown, only logged.
+11. **Media sessions keep M1 to M4 in the SDK** (`media.py`): a connection only for an
+   `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
+   link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
+12. **Waking keeps W1 to W6 in the SDK** (`wake.py`): asleep, only silence goes out; awake from the word or `wake()`
+   until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right after the core's
+   voice. There is no continuous microphone, and a driver cannot bypass the gate. Engines of the `wake`
+   extra have permissive licences only (never a non-commercial model, e.g. openWakeWord's).
 
 ## Code conventions
 

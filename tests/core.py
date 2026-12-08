@@ -10,14 +10,14 @@ import json
 import math
 import socket
 import struct
-from collections.abc import AsyncGenerator, Iterable
+from collections.abc import AsyncGenerator, Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
 import av
 from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from fastapi import Request, WebSocket
-from nestor.adapters.channels.satellites.gateway import SatelliteGateway
+from nestor.adapters.channels.satellites.gateway import AudioOffers, SatelliteGateway
 from nestor.adapters.channels.satellites.server import DeviceServer
 from nestor.core import Capability
 from nestor.modules.journal import Journal
@@ -37,6 +37,11 @@ class Link:
     async def send(self, message: server.Message, id: str | None = None) -> None:
         await self.socket.send_text(json.dumps(server.encode(message, id=id)))
 
+    async def send_raw(self, message_type: str, payload: dict[str, Any], id: str) -> None:
+        """A message this core's codec does not know yet."""
+        envelope = {"type": message_type, "id": id, "at": "2026-12-07T12:00:00+00:00", "payload": payload}
+        await self.socket.send_text(json.dumps(envelope))
+
     async def next_of(self, message_type: str, timeout_s: float = 5.0) -> dict[str, Any]:
         """The next message of `message_type` the device sends, skipping the others."""
         async with asyncio.timeout(timeout_s):
@@ -53,18 +58,25 @@ class Link:
 
 
 class Tone(MediaStreamTrack):
-    """A 440 Hz tone at 48 kHz: what a person says through the core during a call."""
+    """A 440 Hz tone at 48 kHz while `on()`, silence otherwise: what a person says through the core during a call, or
+    the core's voice."""
 
     kind = "audio"
 
-    def __init__(self) -> None:
+    def __init__(self, on: Callable[[], bool] = lambda: True) -> None:
         super().__init__()
         self._pts = 0
+        self._on = on
 
     async def recv(self) -> av.AudioFrame:
         await asyncio.sleep(0.02)
-        pcm = b"".join(
-            struct.pack("<h", int(12_000 * math.sin(2 * math.pi * 440 * (self._pts + i) / 48_000))) for i in range(960)
+        pcm = (
+            b"".join(
+                struct.pack("<h", int(12_000 * math.sin(2 * math.pi * 440 * (self._pts + i) / 48_000)))
+                for i in range(960)
+            )
+            if self._on()
+            else bytes(1920)
         )
         frame = av.AudioFrame(format="s16", layout="mono", samples=960)
         frame.planes[0].update(pcm)
@@ -95,27 +107,22 @@ class Session:
                 await asyncio.sleep(0.05)
 
 
-class Relay:
-    """The core's side of media sessions: it takes the device's connection for a session the test opened, plays a
-    tone back in a call, and keeps every offer, asked or not."""
+class Answering:
+    """The core's side of a device's WebRTC connections: it answers each offer, plays `tone` back when the device
+    offers audio, and keeps the connection and what the device sends."""
 
     def __init__(self) -> None:
-        self.opened: set[str] = set()  # the sessions the test opened
-        self.offers: list[str] = []  # the session of every offer, opened or not
         self.sessions: asyncio.Queue[Session] = asyncio.Queue()
         self._connections: list[RTCPeerConnection] = []
 
-    async def offer(self, _device_id: str, body: dict[str, Any]) -> dict[str, Any]:
-        self.offers.append(str(body.get("session")))
-        if body.get("session") not in self.opened:
-            raise PermissionError("no session waits for this connection")
+    async def answer(self, id: str, body: dict[str, Any], tone: Tone) -> dict[str, Any]:
         connection = RTCPeerConnection(RTCConfiguration(iceServers=[]))  # on the same machine: no STUN to wait for
         self._connections.append(connection)
-        session = Session(body["session"], connection)
+        session = Session(id, connection)
         connection.on("track", session.tracks.append)
         await connection.setRemoteDescription(RTCSessionDescription(sdp=body["sdp"], type=body["type"]))
         if any(t.kind == "audio" for t in connection.getTransceivers()):
-            connection.addTrack(Tone())
+            connection.addTrack(tone)
         await connection.setLocalDescription(await connection.createAnswer())
         self.sessions.put_nowait(session)
         return {"sdp": connection.localDescription.sdp, "type": connection.localDescription.type}
@@ -128,12 +135,43 @@ class Relay:
             await connection.close()
 
 
-class Core:
+class Relay(Answering):
+    """Media sessions: the device's connection for a session the test opened, a tone back in a call, and every offer
+    kept, asked or not."""
+
     def __init__(self) -> None:
+        super().__init__()
+        self.opened: set[str] = set()  # the sessions the test opened
+        self.offers: list[str] = []  # the session of every offer, opened or not
+
+    async def offer(self, _device_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        self.offers.append(str(body.get("session")))
+        if body.get("session") not in self.opened:
+            raise PermissionError("no session waits for this connection")
+        return await self.answer(body["session"], body, Tone())
+
+
+class Voice(Answering, AudioOffers):
+    """The voice: the device's audio connection, talked back to with a tone while `talking`, silence otherwise."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.talking = False
+
+    async def offer(self, device_id: str, body: dict[str, Any]) -> dict[str, Any]:
+        return await self.answer(device_id, body, Tone(lambda: self.talking))
+
+    async def patch(self, device_id: str, body: dict[str, Any]) -> None:
+        return None
+
+
+class Core:
+    def __init__(self, *, voice: bool = False) -> None:
         self.service = Service(Journal(MemoryEventLog()))
         self.links: asyncio.Queue[Link] = asyncio.Queue()
         self.audio_offers = 0
         self.relay = Relay()
+        self.voice = Voice() if voice else None
         self.url = ""
 
     @contextlib.asynccontextmanager
@@ -141,7 +179,7 @@ class Core:
         port = _free_port()
         server_ = DeviceServer(
             host="127.0.0.1", port=port,
-            gateway=SatelliteGateway(self.service, on_link=self._linked, media=self.relay.offer),
+            gateway=SatelliteGateway(self.service, on_link=self._linked, media=self.relay.offer, audio=self.voice),
         )  # fmt: skip
 
         @server_.app.middleware("http")
@@ -160,6 +198,8 @@ class Core:
             server_.stop()
             await serving
             await self.relay.close()
+            if self.voice is not None:
+                await self.voice.close()
 
     async def enrollment(self, capabilities: Iterable[str] | None = None) -> str:
         """A pairing URI that pairs a device at once, allowed at most `capabilities`."""

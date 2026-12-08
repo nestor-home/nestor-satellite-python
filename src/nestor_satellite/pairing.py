@@ -30,7 +30,7 @@ from nestor_satellite.i18n import Messages
 from nestor_satellite.protocol import Manifest, PairingMethod
 
 if TYPE_CHECKING:  # the SDK's own voice comes with the `voice` extra
-    from nestor_satellite.speech import SpokenCode
+    from nestor_satellite.speech import RecordedVoice
 
 logger = logging.getLogger(__name__)
 
@@ -161,7 +161,7 @@ class _Presenter:
     voice, else by the SDK's own (`speech`, recorded clips): that one says the code only."""
 
     def __init__(
-        self, messages: Messages, display: Display | None, voice: Voice | None, speech: "SpokenCode | None"
+        self, messages: Messages, display: Display | None, voice: Voice | None, speech: "RecordedVoice | None"
     ) -> None:
         self._t, self._display, self._voice = messages, display, voice
         self._speech = speech if voice is None else None
@@ -178,7 +178,7 @@ class _Presenter:
         if self._voice is not None:
             self._voice(lead + self._t("device-code-spoken", digits=", ".join(code)))
         if self._speech is not None:
-            self._speech.say(code)
+            self._speech.say_code(code)
 
     def again(self, note: str) -> None:
         """The device code being presented, after a note (an enrollment code refused meanwhile)."""
@@ -217,7 +217,7 @@ class Pairing:
         messages: Messages,
         display: Display | None = None,
         voice: Voice | None = None,
-        speech: "SpokenCode | None" = None,
+        speech: "RecordedVoice | None" = None,
         enrollment: str | None = None,
         refused: Mapping[str, str] | None = None,
         on_refused: Callable[[str, str], None] = lambda _code, _reason: None,

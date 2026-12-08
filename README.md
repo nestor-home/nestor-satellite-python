@@ -12,8 +12,8 @@ writing needs neither.
 (pairing options, the command, conformance).
 
 ```bash
-pip install 'nestor-satellite[voice,sounddevice]'
-NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon
+pip install 'nestor-satellite[voice,sounddevice,wake]'
+NESTOR_PAIRING_URI='nestor+http://nestor.local:8471/?code=K7QF2M9X' nestor-satellite run --room salon --wake-word hey_jarvis
 
 pip install nestor-satellite      # in writing only: type on stdin, read the answers
 nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
@@ -54,6 +54,39 @@ asyncio.run(satellite.run())  # pairs the first time, then stays connected and r
 
 The text and audio capabilities follow from what the satellite is given; the manifest declares the
 others (body, sensors).
+
+The microphone goes to Nestor only while the device is awake; asleep, it sends silence. Something wakes it: its word,
+heard on the device (`pip install 'nestor-satellite[wake]'`), or a person through its program (a button, a touch).
+Nestor puts it back to sleep once it has answered, and may keep listening right after a question it asked aloud. A
+device with no trigger never sends its microphone otherwise. Woken while Nestor cannot be reached, a device with a
+speaker says so in its own recorded voice and goes back to sleep.
+
+```python
+from nestor_satellite.detectors import MicroWakeWord, SileroVad
+
+satellite = Satellite(
+    ...,
+    source=Microphone(),
+    wake_word=MicroWakeWord("hey_jarvis"),  # or the path to a microWakeWord JSON file; threshold=…
+    vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
+    body=MyBody(),  # MyBody.waking(state): asleep or awake, to show it
+)
+button.on_press = lambda: loop.call_soon_threadsafe(satellite.wake)  # from its thread; satellite.cancel cuts it off
+```
+
+The command takes `--wake-word hey_jarvis` (and `--wake-threshold`), or `--enter-to-talk` on a machine without a word
+model: an empty line wakes it, another cuts it off. The word models (microWakeWord, Apache-2.0) and Silero VAD (MIT)
+come with the extra. See [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
+
+A driver with a command of its own takes the same audio arguments from `nestor_satellite.cli`:
+
+```python
+from nestor_satellite import cli
+
+cli.add_audio_arguments(parser, wake_word="hey_jarvis")  # --wake-word, --wake-threshold, --enter-to-talk, devices
+satellite = Satellite(..., **cli.audio_options(args))  # source, sink, wake_word, vad
+await cli.serve(satellite, talking=args.enter_to_talk, run=my_driver.run())  # stdin followed while it runs
+```
 
 A camera (`pip install 'nestor-satellite[video]'`) is filmed only in a session a person opens in
 Nestor, and a microphone with a speaker also takes calls. The SDK keeps the rules itself: it connects

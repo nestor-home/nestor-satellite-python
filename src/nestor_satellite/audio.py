@@ -6,6 +6,8 @@ here serve tests and devices without one or the other. They travel over WebRTC
 (`nestor_satellite.webrtc`, the `voice` extra); these ports need nothing.
 """
 
+import asyncio
+import time
 from abc import ABC, abstractmethod
 
 FRAME_S = 0.02
@@ -46,9 +48,16 @@ class AudioSink(ABC):
 
 
 class SilenceSource(AudioSource):
-    """A device without a microphone still sends a (silent) stream: the core's turn taking expects one."""
+    """A microphone that hears nothing, in real time like any other: a device without one still sends a (silent)
+    stream, the core's turn taking expects one."""
+
+    def __init__(self) -> None:
+        self._next: float | None = None  # when the next 20 ms are heard
 
     async def read(self) -> bytes:
+        now = time.monotonic()
+        self._next = max(self._next or now, now - FRAME_S) + FRAME_S
+        await asyncio.sleep(self._next - now)
         return bytes(self.frame_bytes)
 
 

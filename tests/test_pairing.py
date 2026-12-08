@@ -42,7 +42,7 @@ from nestor_satellite import (
 from nestor_satellite.i18n import Messages
 from nestor_satellite.pairing import Pairing, code_hash
 from nestor_satellite.protocol import PairingMethod
-from nestor_satellite.speech import SpokenCode
+from nestor_satellite.speech import RecordedVoice
 
 from .qr import blank, qr_frame
 
@@ -512,7 +512,7 @@ async def test_the_spoken_code_stops_as_soon_as_the_device_is_paired(
     core: Core, caplog: pytest.LogCaptureFixture
 ) -> None:
     sink = RecordingSink(16_000)
-    voice = SpokenCode(sink, Messages("en"))
+    voice = RecordedVoice(sink, Messages("en"))
     device = pairing(speech=voice, methods=(PairingMethod.SPEECH, PairingMethod.PROVISIONING))
     running = asyncio.create_task(device.pair(core.http))
     await until(lambda: len(sink.played) > 16_000)  # half a second in
@@ -527,7 +527,7 @@ async def test_the_spoken_code_stops_as_soon_as_the_device_is_paired(
 
 
 async def test_a_pairing_stopped_while_the_code_is_said_hushes_it(core: Core) -> None:
-    voice = SpokenCode(RecordingSink(16_000), Messages("en"))
+    voice = RecordedVoice(RecordingSink(16_000), Messages("en"))
     running = asyncio.create_task(pairing(speech=voice).pair(core.http))
     await until(lambda: voice.speaking)
     running.cancel()

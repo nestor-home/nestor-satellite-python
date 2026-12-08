@@ -13,9 +13,11 @@ the QR code of a pairing URI. The manifest's `pairing_methods` follow from what 
 The link is one WebSocket that carries every message: `hello` (manifest and token) then `welcome`,
 intents (acknowledged), observations and text both ways. The capabilities for text and audio follow
 from what was given too: `text_display` declares `text.display`, `text_input` declares `text.input`,
-a `source` `audio.capture` and a `sink` `audio.playback`, an `updater` `device.update`, a `camera`
-`video.capture` and `on_media` `media.indicator`. Audio travels over WebRTC (`nestor_satellite.webrtc`, the `voice`
-extra), offered once the link is welcomed with audio allowed by a core that talks (`welcome.voice`). Sessions a
+a `source` `audio.capture` and a `sink` `audio.playback`, a `vad` `audio.speech_activity`, an `updater`
+`device.update`, a `camera` `video.capture` and `on_media` `media.indicator`. Audio travels over WebRTC
+(`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio allowed by a core that
+talks (`welcome.voice`). The microphone goes out only while the device is awake, from its `wake_word` or `wake()` to
+the core's `intent.sleep` (`nestor_satellite.wake`); otherwise silence. Sessions a
 person opens to watch or call through the device, and still pictures, are in `media`; updates of the device's
 software in `update`.
 """
@@ -68,8 +70,11 @@ from nestor_satellite.protocol import (
     ProtocolError,
 )
 from nestor_satellite.update import Updater, Updates
+from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeGate, WakeWord, Waking
 
 if TYPE_CHECKING:
+    from nestor_satellite.resampling import Resampler
+    from nestor_satellite.speech import RecordedVoice
     from nestor_satellite.video import CameraFeed
     from nestor_satellite.webrtc import WebRtcAudio, WebRtcMedia
 
@@ -80,7 +85,9 @@ SILENCE_S = 60.0  # nothing heard for this long: the link is lost (L4)
 WELCOME_S = 15.0  # the core answers `hello` well within this (it closes a late one at 10 s)
 AUDIO = frozenset({AUDIO_CAPTURE, AUDIO_PLAYBACK})
 # Declared from what is given, never by hand.
-WIRED = frozenset({TEXT_INPUT, TEXT_DISPLAY, AUDIO_CAPTURE, AUDIO_PLAYBACK, UPDATE, VIDEO_CAPTURE, MEDIA_INDICATOR})
+WIRED = frozenset(
+    {TEXT_INPUT, TEXT_DISPLAY, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, UPDATE, VIDEO_CAPTURE, MEDIA_INDICATOR}
+)
 
 
 class Close(IntEnum):
@@ -108,6 +115,8 @@ class Satellite:
         text_input: bool = False,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
+        wake_word: WakeWord | None = None,
+        vad: VoiceActivity | None = None,
         display: Display | None = None,
         voice: Voice | None = None,
         camera: Camera | None = None,
@@ -130,6 +139,13 @@ class Satellite:
         `source`, `sink`: the microphone and the speaker (`audio.capture`, `audio.playback`), over WebRTC:
         they need `pip install nestor-satellite[voice]`. `ice_servers` (e.g.
         `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
+        The microphone goes to the core only while the device is awake: from its `wake_word` heard on the device, or
+        from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
+        `wake_word`, `vad`: what listens on the device, with a `source` (`pip install nestor-satellite[wake]` for
+        `nestor_satellite.detectors`). `vad` also reports when people speak while it sleeps (`audio.speech_activity`)
+        and lets the stream catch up after the word: without it, what was heard since the word stays as latency.
+        `wake()` and `cancel()` are called on the event loop: from a button's thread, through
+        `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).
         Without either, a `sink` says it with the SDK's recorded voice.
         `camera`: films in the sessions a person opens and for still pictures (`video.capture`, needs
@@ -147,8 +163,10 @@ class Satellite:
         if declared := sorted(manifest.names & WIRED):
             raise ValueError(
                 f"{', '.join(declared)} follow from what the satellite is given (text_display, text_input, "
-                "source, sink, updater, camera, on_media): do not declare them"
+                "source, sink, vad, updater, camera, on_media): do not declare them"
             )
+        if source is None and (wake_word is not None or vad is not None):
+            raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
         env = os.environ if environ is None else environ
         self.messages = Messages(locale, env)
         provisioned = self._provisioned(enrollment, env)
@@ -164,15 +182,13 @@ class Satellite:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
             self._media = _webrtc_media(ice_servers)
-        speech = None
-        if sink is not None and display is None and voice is None:
-            from nestor_satellite.speech import SpokenCode  # the voice extra is there: audio needs it
-
-            speech = SpokenCode(sink, self.messages)
+        self._recorded: RecordedVoice | None = _recorded_voice(sink, self.messages) if sink is not None else None
+        speech = self._recorded if display is None and voice is None else None
         wired = [
             name
             for name, given in ((TEXT_INPUT, text_input), (TEXT_DISPLAY, text_display is not None),
                                 (AUDIO_CAPTURE, source is not None), (AUDIO_PLAYBACK, sink is not None),
+                                (SPEECH_ACTIVITY, vad is not None),
                                 (UPDATE, updater is not None), (VIDEO_CAPTURE, camera is not None),
                                 (MEDIA_INDICATOR, on_media is not None))
             if given
@@ -184,7 +200,14 @@ class Satellite:
         )
         self.body = body or Body()
         self._text_display = text_display
-        self._source, self._sink = source, sink
+        self._sink = sink
+        self._gate = (
+            WakeGate(source, word=wake_word, vad=vad, send=self._offer, changed=self.body.waking,
+                     messages=self.messages, unreachable=self._unreachable,
+                     resample=_resampler() if wake_word is not None or vad is not None else None)
+            if source is not None
+            else None
+        )  # fmt: skip
         self._camera = camera
         self._on_media = on_media
         self.updates = (
@@ -218,6 +241,7 @@ class Satellite:
             await self._sink.start()
         delay = self._backoff[0]
         watching = asyncio.create_task(self.updates.watch()) if self.updates is not None else None
+        hearing = asyncio.create_task(self._gate.run(self._backoff)) if self._gate is not None else None
         try:
             async with httpx.AsyncClient(base_url=self.core, timeout=10, transport=self._transport) as http:
                 while True:
@@ -248,6 +272,9 @@ class Satellite:
         finally:
             if watching is not None:
                 watching.cancel()
+            if hearing is not None:
+                hearing.cancel()
+                await asyncio.gather(hearing, return_exceptions=True)  # the microphone closed
             if self._sink is not None:
                 await self._sink.close()
 
@@ -276,17 +303,41 @@ class Satellite:
         """Report people seen now; `False` when not connected (observations are not queued)."""
         return self._send(PERSON_DETECTION, wire.person_detected(count, confidence))
 
-    def speech_activity(self, active: bool) -> bool:
-        return self._send(SPEECH_ACTIVITY, wire.speech_activity(active))
+    @property
+    def waking(self) -> Waking:
+        """Where the microphone stands: asleep or awake."""
+        return self._microphone().state
+
+    def wake(self) -> bool:
+        """A person woke the device (a button, a touch, its program): its microphone goes to the core at once, until
+        the core puts it to sleep or `cancel`. `False` when it cannot: no link or audio to the core, or a call has the
+        microphone."""
+        return self._microphone().wake()
+
+    def cancel(self) -> bool:
+        """A person cut the device off while awake: back to sleep, the core told. `False` when it was not awake."""
+        return self._microphone().cancel()
+
+    def _microphone(self) -> WakeGate:
+        if self._gate is None:
+            raise CapabilityNotAllowed("waking needs a microphone (source)")
+        return self._gate
 
     def _send(self, capability: str, message: dict[str, Any]) -> bool:
-        allowed = self.welcome.capabilities if self.welcome else self.manifest.names
-        if capability not in self.manifest.names or capability not in allowed:
+        if not self._allows(capability):
             raise CapabilityNotAllowed(f"{message['type']} needs the {capability} capability, declared and allowed")
-        if self._outbox is None:
+        return self._offer(capability, message)
+
+    def _offer(self, capability: str, message: dict[str, Any]) -> bool:
+        """Queue a message the SDK sends of itself: `False` when not connected or not allowed."""
+        if self._outbox is None or not self._allows(capability):
             return False
         self._outbox.put_nowait(message)
         return True
+
+    def _allows(self, capability: str) -> bool:
+        allowed = self.welcome.capabilities if self.welcome else self.manifest.names
+        return capability in self.manifest.names and capability in allowed
 
     async def _token(self, http: httpx.AsyncClient) -> str:
         device = self.manifest.device.id
@@ -339,7 +390,8 @@ class Satellite:
                 sessions.handle(intent_id, intent)
 
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
-                                update=updates.request if updates is not None else None, media=media)  # fmt: skip
+                                update=updates.request if updates is not None else None, media=media,
+                                wake=self._gate.handle if self._gate is not None else None)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
@@ -356,6 +408,8 @@ class Satellite:
                             continue
                         waiting.reschedule(None)
                         welcomed, self.welcome, self._outbox = True, welcome, outbox
+                        if self._gate is not None:
+                            self._gate.linked()
                         if (
                             self._feed is not None
                             and url.startswith("ws:")
@@ -402,7 +456,7 @@ class Satellite:
             video = await feed.open() if intent.video and feed is not None else None
             try:
                 await media.connect(http, device, token, intent.session, video=video,
-                                    source=self._source if intent.audio else None,
+                                    source=self._gate.tap() if intent.audio and self._gate is not None else None,
                                     sink=self._sink if intent.audio else None)  # fmt: skip
             finally:
                 if video is not None and feed is not None:
@@ -411,7 +465,7 @@ class Satellite:
         return MediaSessions(
             allowed,
             films=feed is not None,
-            calls=self._source is not None and self._sink is not None,
+            calls=self._gate is not None and self._sink is not None,
             connect=connect,
             still=feed.still if feed is not None else None,
             reply=outbox.put_nowait,
@@ -434,9 +488,9 @@ class Satellite:
                     http,
                     self.manifest.device.id,
                     token,
-                    source=self._source if AUDIO_CAPTURE in allowed else None,
+                    source=self._gate if AUDIO_CAPTURE in allowed else None,
                     sink=self._sink if AUDIO_PLAYBACK in allowed else None,
-                    on_frame=self.body.heartbeat,
+                    on_played=self._played,
                 )
                 delay = self._backoff[0]
             except TokenRefused:
@@ -448,6 +502,25 @@ class Satellite:
                 failure = str(error) or type(error).__name__
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 1)))
             await asyncio.sleep(delay)
+
+    def _unreachable(self) -> None:
+        """Woken with no audio to the core: linked to a core that does not take this microphone, it only logs it;
+        otherwise Nestor cannot be reached, and the device says so with its recorded voice, unless it is speaking."""
+        if (
+            self._outbox is not None
+            and self.welcome is not None
+            and not (self.welcome.voice and AUDIO_CAPTURE in self.welcome.capabilities)
+        ):
+            logger.warning("%s", self.messages("wake-not-allowed"))
+            return
+        logger.warning("%s", self.messages("core-unreachable"))
+        if self._recorded is not None and not self._recorded.speaking:
+            self._recorded.say("core-unreachable-spoken")
+
+    def _played(self, pcm: bytes) -> None:
+        self.body.heartbeat()
+        if self._gate is not None:
+            self._gate.played(pcm)
 
     def _provisioned(self, enrollment: str | None, env: Mapping[str, str]) -> Enrollment | None:
         source, text = next(
@@ -489,6 +562,18 @@ def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
     from nestor_satellite.webrtc import WebRtcMedia  # importable: the camera or the audio needed it already
 
     return WebRtcMedia(ice_servers)
+
+
+def _resampler() -> "Resampler":
+    from nestor_satellite.resampling import Resampler  # PyAV is there: a microphone needs the voice extra
+
+    return Resampler(DETECTION_RATE)
+
+
+def _recorded_voice(sink: AudioSink, messages: Messages) -> "RecordedVoice":
+    from nestor_satellite.speech import RecordedVoice  # the voice extra is there: audio needs it
+
+    return RecordedVoice(sink, messages)
 
 
 def _feed(camera: Camera) -> "CameraFeed":

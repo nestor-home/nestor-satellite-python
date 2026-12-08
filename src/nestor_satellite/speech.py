@@ -1,7 +1,7 @@
-"""The device code said aloud by the SDK itself (`device_code.speech`), offline: short recorded clips
-played one after another through the speaker.
+"""What the SDK says aloud by itself, offline, from short recorded clips played through the speaker: the device code
+(`device_code.speech`), and the sentences of `SENTENCES` (Nestor cannot be reached).
 
-The sentence is the catalogue's `device-code-spoken`. Formatted with a placeholder for the digits, it
+The code's sentence is the catalogue's `device-code-spoken`. Formatted with a placeholder for the digits, it
 splits into pieces of text and digit slots: each piece of text, and each digit, has a clip recorded
 once by `scripts/voice.py`, listed with the pauses in `voice/index.json`. The TypeScript and Rust
 SDKs ship the same clips and read them the same way.
@@ -19,12 +19,12 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-from av import AudioFrame, AudioResampler
-
 from nestor_satellite.audio import FRAME_S, AudioSink
 from nestor_satellite.i18n import DEFAULT, Messages
+from nestor_satellite.resampling import Resampler
 
 MESSAGE = "device-code-spoken"
+SENTENCES = ("core-unreachable-spoken",)  # said whole, each from one clip
 SLOT = "\x00"  # where the digits go, when the sentence is cut into clips
 _STRIP = ".,;:!?…⁨⁩"  # around a piece of text: punctuation and Fluent's isolation marks
 AHEAD_S = 0.1  # how much audio the sink holds ahead of real time: a stop is heard at once
@@ -75,8 +75,9 @@ def announcement(messages: Messages, code: str) -> list[Step]:
     return steps
 
 
-class SpokenCode:
-    """Says a device code through `sink`, in real time, in the background; a new code or `stop` cuts it."""
+class RecordedVoice:
+    """Says a device code or a sentence through `sink`, in real time, in the background; the next one or `stop` cuts
+    it."""
 
     def __init__(
         self, sink: AudioSink, messages: Messages, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
@@ -95,9 +96,18 @@ class SpokenCode:
     def speaking(self) -> bool:
         return self._task is not None and not self._task.done()
 
-    def say(self, code: str) -> None:
+    def say_code(self, code: str) -> None:
+        self._say(announcement(self._messages, code))
+
+    def say(self, sentence: str) -> None:
+        """One of `SENTENCES`, in the voice's language."""
+        if sentence not in SENTENCES:
+            raise ValueError(f"no recorded clip for {sentence}")
+        self._say([Clip(key(self._messages(sentence)))])
+
+    def _say(self, steps: list[Step]) -> None:
         self.stop()
-        self._task = asyncio.get_running_loop().create_task(self._play(announcement(self._messages, code)))
+        self._task = asyncio.get_running_loop().create_task(self._play(steps))
 
     def stop(self) -> None:
         if self._task is not None:
@@ -105,7 +115,7 @@ class SpokenCode:
             self._task = None
 
     async def finished(self) -> None:
-        """Wait until the code has been said (or cut)."""
+        """Wait until it has been said (or cut)."""
         if self._task is not None:
             with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(self._task)
@@ -131,11 +141,5 @@ def _clip(path: str, rate: int) -> bytes:
     """A clip of the index as 16-bit mono PCM at `rate`."""
     with files("nestor_satellite").joinpath("voice", path).open("rb") as file, wave.open(file) as clip:
         source_rate, pcm = clip.getframerate(), clip.readframes(clip.getnframes())
-    if source_rate == rate:
-        return pcm
-    frame = AudioFrame(format="s16", layout="mono", samples=len(pcm) // 2)
-    frame.planes[0].update(pcm)
-    frame.sample_rate = source_rate
-    resampler = AudioResampler(format="s16", layout="mono", rate=rate)
-    out = [*resampler.resample(frame), *resampler.resample(None)]
-    return b"".join(bytes(f.planes[0])[: f.samples * 2] for f in out)
+    resampler = Resampler(rate)
+    return resampler(pcm, source_rate) + resampler.flush()

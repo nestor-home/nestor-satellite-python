@@ -3,11 +3,15 @@
     nestor-satellite run --core http://nestor.local:8471 --room salon
     nestor-satellite run --pairing-uri "nestor+http://nestor.local:8471/?code=K7QF2M9X" --room salon
     nestor-satellite run --core http://nestor.local:8471 --room bureau --text --no-voice
+    nestor-satellite run --core http://nestor.local:8471 --room salon --wake-word hey_jarvis
+    nestor-satellite run --core http://nestor.local:8471 --room bureau --enter-to-talk
 
 By default its microphone and speaker (`pip install 'nestor-satellite[voice,sounddevice]'`): useful on
-a Raspberry Pi with a USB speakerphone. With `--text`, each line typed on its standard input is sent
-to Nestor and the answers are printed; `--no-voice` leaves the microphone and speaker out. Give it
-the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or type in
+a Raspberry Pi with a USB speakerphone. Its microphone goes to Nestor only once woken: by its word with
+`--wake-word` (`pip install 'nestor-satellite[wake]'`), or by Enter with `--enter-to-talk` (an empty line wakes it,
+another cuts it off); with neither, only right after a question Nestor asks aloud. With `--text`, each line typed
+on its standard input is sent to Nestor and the answers are printed; `--no-voice` leaves the microphone and speaker
+out. Give it the pairing URI of an enrollment code made in Nestor (flag, or `NESTOR_PAIRING_URI`), or type in
 Nestor the pairing code it says on its speaker (and logs); with `--camera`, show it the QR code of a
 pairing URI. With `--camera` (`pip install 'nestor-satellite[video,qr]'`), the people allowed to can
 also watch through it from Nestor, and with the microphone and speaker call through it. The token is
@@ -24,13 +28,16 @@ import re
 import socket
 import sys
 import threading
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from typing import Any
 
+from nestor_satellite.body import Body
 from nestor_satellite.client import CapabilityNotAllowed, Satellite
 from nestor_satellite.codes import InvalidEnrollment
+from nestor_satellite.i18n import Messages
 from nestor_satellite.pairing import PairingFailed, TokenStore
 from nestor_satellite.protocol import Device, Manifest, ProtocolError
+from nestor_satellite.wake import Waking
 from nestor_satellite.wire import TYPED_MAX
 
 logger = logging.getLogger("nestor_satellite")
@@ -60,8 +67,7 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     run.add_argument(
         "--voice", action=argparse.BooleanOptionalAction, default=True, help="use the microphone and speaker"
     )
-    run.add_argument("--input-device", help="PortAudio input device (name or index)")
-    run.add_argument("--output-device", help="PortAudio output device (name or index)")
+    add_audio_arguments(run)
     run.add_argument(
         "--camera",
         help="film with this camera when a person opens a session, and read QR codes of pairing URIs from it "
@@ -74,20 +80,64 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
+    """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
+    default `wake_word`), `--wake-threshold`, `--enter-to-talk`, `--input-device`, `--output-device`. `audio_options`
+    reads them."""
+    default = f"{wake_word} by default" if wake_word else "none by default"
+    parser.add_argument(
+        "--wake-word",
+        default=wake_word,
+        help="wake on this word, heard on the device: hey_jarvis, okay_nabu, hey_mycroft, alexa, or a microWakeWord "
+        f"JSON file ({default}; needs the wake extra)",
+    )
+    parser.add_argument("--wake-threshold", type=float, help="how sure of the word, from 0 to 1 (default: the model's)")
+    parser.add_argument(
+        "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
+    )
+    parser.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
+    parser.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
+
+
+def audio_options(args: argparse.Namespace) -> dict[str, Any]:
+    """The keyword arguments of `Satellite` for the arguments of `add_audio_arguments`: `source` and `sink` (the
+    `sounddevice` extra), and with a wake word `wake_word` and `vad` (the `wake` extra). Raises `ValueError` for
+    arguments that do not go together or an unknown word, `RuntimeError` for a missing extra."""
+    if args.wake_threshold is not None and not args.wake_word:
+        raise ValueError("--wake-threshold goes with --wake-word")
+    from nestor_satellite.devices import Microphone, Speaker
+
+    options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
+                               "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
+    if args.wake_word:
+        try:
+            from nestor_satellite.detectors import MicroWakeWord, SileroVad
+        except ImportError as error:
+            raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
+        options |= {"wake_word": MicroWakeWord(args.wake_word, threshold=args.wake_threshold), "vad": SileroVad()}
+    return options
+
+
 def build(args: argparse.Namespace) -> Satellite:
     options: dict[str, Any] = {}
+    if not args.voice and (args.wake_word or args.wake_threshold is not None or args.enter_to_talk):
+        raise ValueError(
+            "waking opens the microphone: --wake-word, --wake-threshold and --enter-to-talk need the voice"
+        )
     if args.voice:
-        from nestor_satellite.devices import Microphone, Speaker
-
-        options |= {"source": Microphone(device=_device(args.input_device)),
-                    "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
+        options |= audio_options(args)
     if args.text:
         options |= {"text_input": True, "text_display": _print}
     if args.managed:
         from nestor_satellite.pypi import PypiUpdater
 
-        extras = "[voice,sounddevice]" if args.voice else ""
-        options["updater"] = PypiUpdater(f"nestor-satellite{extras}", module="nestor_satellite")
+        extras = []
+        if args.voice:
+            extras += ["voice", "sounddevice"]
+        if args.wake_word:
+            extras.append("wake")
+        package = f"nestor-satellite[{','.join(extras)}]" if extras else "nestor-satellite"
+        options["updater"] = PypiUpdater(package, module="nestor_satellite")
     tokens = TokenStore(args.token_file or f"~/.config/nestor-satellite/{args.id}.json")
     return Satellite(
         args.core,
@@ -96,27 +146,44 @@ def build(args: argparse.Namespace) -> Satellite:
         enrollment=args.pairing_uri or args.pairing_code,
         locale=args.lang,
         camera=_camera(args.camera),
+        body=Shown(Messages(args.lang)),
         **options,
     )
+
+
+class Shown(Body):
+    """In a terminal: says when the microphone wakes or sleeps."""
+
+    def __init__(self, messages: Messages) -> None:
+        self._messages = messages
+
+    def waking(self, state: Waking) -> None:
+        print(self._messages("waking", state=state.value), file=sys.stderr, flush=True)
 
 
 def _print(text: str, final: bool) -> None:
     print(text, flush=True)
 
 
-async def serve(satellite: Satellite, *, typing: bool) -> None:
-    """Run the satellite; with `typing`, send each line of stdin as typed text."""
-    if not typing:
-        return await satellite.run()
-    reading = asyncio.create_task(_type(satellite))
+async def serve(
+    satellite: Satellite, *, typing: bool = False, talking: bool = False, run: Awaitable[None] | None = None
+) -> None:
+    """Run the satellite, following stdin (`follow_stdin`) when `typing` or `talking`, until it ends. `run`: what runs
+    it when a driver wraps it (`satellite.run()` by default)."""
+    running = satellite.run() if run is None else run
+    if not typing and not talking:
+        return await running
+    reading = asyncio.create_task(follow_stdin(satellite, typing=typing, talking=talking))
     try:
-        await satellite.run()
+        await running
     finally:
         reading.cancel()
 
 
-async def _type(satellite: Satellite) -> None:
-    """Lines of stdin, read in a daemon thread (a blocked read never holds the process), sent as they come."""
+async def follow_stdin(satellite: Satellite, *, typing: bool = False, talking: bool = False) -> None:
+    """The lines typed on standard input, until it ends, for any satellite run from a terminal: with `typing`, each
+    line is sent as typed text; with `talking`, an empty line (any line without `typing`) wakes the satellite, or cuts
+    it off when awake. Read in a daemon thread: a blocked read never holds the process."""
     loop = asyncio.get_running_loop()
     lines: asyncio.Queue[str | None] = asyncio.Queue()
 
@@ -127,7 +194,11 @@ async def _type(satellite: Satellite) -> None:
 
     threading.Thread(target=read, name="stdin", daemon=True).start()
     while (line := await lines.get()) is not None:
-        if text := line.strip():
+        text = line.strip()
+        if talking and not (typing and text):
+            if not satellite.cancel():
+                satellite.wake()  # refused: the satellite says why
+        elif text:
             try:
                 sent = satellite.send_text(text)
             except CapabilityNotAllowed:
@@ -160,8 +231,10 @@ def main(argv: Sequence[str] | None = None) -> None:
         satellite = build(args)
     except (InvalidEnrollment, ValueError, RuntimeError) as error:  # RuntimeError: a missing extra
         sys.exit(f"nestor-satellite: {error}")
+    if args.voice and not args.wake_word and not args.enter_to_talk:
+        logger.warning("%s", satellite.messages("no-trigger"))
     with contextlib.suppress(KeyboardInterrupt):
         try:
-            asyncio.run(serve(satellite, typing=args.text))
+            asyncio.run(serve(satellite, typing=args.text, talking=args.enter_to_talk))
         except PairingFailed:
             sys.exit(1)  # already said why, in the log
