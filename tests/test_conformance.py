@@ -119,6 +119,13 @@ async def test_a_satellite_written_with_the_sdk_conforms(driver: Callable[[], Dr
     assert (device.body.identified >= 2) is (IDENTIFY in names), "once pending, once paired"
     assert (len(device.sink.played) > 0) is device.voice, "the core's audio reached the sink"
     assert ("Hello." in device.shown) is device.text, "the core's words reached the display"
+    wakes = {
+        "sends only silence before it is woken (W1)",
+        "ignores intent.listen when it has not just played the core's voice (W5)",
+        "confirms intent.listen right after the core's voice and sends its microphone audio (A1, W5)",
+        "sends only silence again once told to sleep (W4)",
+    }
+    assert (wakes <= checks) is device.voice, checks
     if device.voice:
         assert "offers no audio when audio is not allowed (A1)" in checks
     updates = {"reports where its software stands (U1)", "never installs a version it did not report (U2)"}

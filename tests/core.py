@@ -17,7 +17,7 @@ from typing import Any
 import av
 from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
 from fastapi import Request, WebSocket
-from nestor.adapters.channels.satellites.gateway import AudioOffers, SatelliteGateway
+from nestor.adapters.channels.satellites.gateway import AudioOffers, Connection, SatelliteGateway
 from nestor.adapters.channels.satellites.server import DeviceServer
 from nestor.core import Capability
 from nestor.modules.journal import Journal
@@ -36,11 +36,6 @@ class Link:
 
     async def send(self, message: server.Message, id: str | None = None) -> None:
         await self.socket.send_text(json.dumps(server.encode(message, id=id)))
-
-    async def send_raw(self, message_type: str, payload: dict[str, Any], id: str) -> None:
-        """A message this core's codec does not know yet."""
-        envelope = {"type": message_type, "id": id, "at": "2026-12-07T12:00:00+00:00", "payload": payload}
-        await self.socket.send_text(json.dumps(envelope))
 
     async def next_of(self, message_type: str, timeout_s: float = 5.0) -> dict[str, Any]:
         """The next message of `message_type` the device sends, skipping the others."""
@@ -211,7 +206,8 @@ class Core:
     async def next_link(self, timeout_s: float = 10.0) -> Link:
         return await asyncio.wait_for(self.links.get(), timeout_s)
 
-    async def _linked(self, socket: WebSocket, satellite: Paired, manifest: object, allowed: frozenset[str]) -> None:
+    async def _linked(self, connection: Connection, satellite: Paired, manifest: object) -> None:
+        socket, allowed = connection.socket, connection.allowed
         link = Link(socket, satellite, allowed)
         welcome = server.Welcome(device_id=satellite.id, room=satellite.room, capabilities=tuple(sorted(allowed)))
         await link.send(welcome)

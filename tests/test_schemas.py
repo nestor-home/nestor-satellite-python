@@ -8,6 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from nestor.modules.behavior import Behavior as ServerBehavior
 from nestor.modules.behavior import Expression as ServerExpression
+from nestor.modules.satellites import SleepReason
 from nestor.modules.satellites import wire as server
 from referencing import Registry, Resource
 
@@ -21,6 +22,7 @@ from nestor_satellite import (
     Manifest,
     PairingMethod,
     UpdateState,
+    WakeBy,
     wire,
 )
 
@@ -72,8 +74,12 @@ def _validator(name: str) -> Any:
         wire.update_status(UpdateState.CURRENT),
         wire.update_status(UpdateState.AVAILABLE, "0.6.0"),
         wire.snapshot("intent-1", b"\xff\xd8 a picture \xff\xd9"),
+        wire.wake(WakeBy.WORD, "Hey Jarvis", 0.98),
+        wire.wake(WakeBy.MANUAL),
+        wire.wake(WakeBy.LISTEN),
+        wire.wake_cancelled(),
     ],
-    ids=lambda m: m["type"],
+    ids=lambda m: m["type"] + (f" by {m['payload']['by']}" if m["type"] == "observation.wake" else ""),
 )
 def test_what_the_sdk_sends_follows_the_schema_and_the_server_reads_it(message: dict[str, Any]) -> None:
     _validator(f"{message['type']}.json").validate(message)
@@ -100,9 +106,12 @@ def test_what_the_sdk_sends_follows_the_schema_and_the_server_reads_it(message: 
          wire.MediaOpenIntent("s" * 64, True, False, 3600)),
         (server.MediaCloseIntent(session="s-1"), wire.MediaCloseIntent("s-1")),
         (server.SnapshotIntent(), wire.SnapshotIntent()),
+        (server.ListenIntent(), wire.ListenIntent()),
+        *((server.SleepIntent(reason=reason), wire.SleepIntent()) for reason in SleepReason),
     ],
     ids=["welcome", "welcome without voice", "behavior", "expression", "beat", "identify", "text", "text in progress",
-         "longest text", "update", "media session", "end of a session", "still picture"],
+         "longest text", "update", "media session", "end of a session", "still picture", "listen",
+         *(f"sleep, {reason.value}" for reason in SleepReason)],
 )  # fmt: skip
 def test_the_sdk_reads_what_the_server_sends(sent: server.Message, expected: object) -> None:
     data = json.loads(json.dumps(server.encode(sent, id="m-1")))
