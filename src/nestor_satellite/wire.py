@@ -21,6 +21,7 @@ SESSION_MAX = 64  # characters of a media session's id
 LASTING_MAX_S = 3600  # the longest a media session may last
 WORD_MAX = 64  # characters of a wake word
 SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snapshot`): about 3 MB of JPEG
+NOTES_MAX = 512  # characters of the address of an update's notes
 
 
 def envelope(message_type: str, payload: dict[str, Any]) -> dict[str, Any]:
@@ -62,6 +63,11 @@ def wake_cancelled() -> dict[str, Any]:
     return envelope("observation.wake.cancelled", {})
 
 
+def notes_link(url: object) -> bool:
+    """Whether `url` can be the notes of `update.status`: an https address, no space, at most `NOTES_MAX`."""
+    return isinstance(url, str) and url.startswith("https://") and 9 <= len(url) <= NOTES_MAX and " " not in url
+
+
 def text_input(text: str) -> dict[str, Any]:
     if not isinstance(text, str) or not 0 < len(text) <= TYPED_MAX:
         raise ProtocolError(f"typed text holds 1 to {TYPED_MAX} characters")
@@ -72,8 +78,8 @@ def update_status(state: UpdateState, version: str | None = None, notes: str | N
     """`notes`: an https address of what `version` changes, for people (the core only shows it)."""
     if (version is None) != (state is UpdateState.CURRENT) or (notes is not None and version is None):
         raise ProtocolError("a version, and its notes, go with every update state but current, and only with them")
-    if notes is not None and not (notes.startswith("https://") and 9 <= len(notes) <= 512 and " " not in notes):
-        raise ProtocolError("notes are an https address of at most 512 characters")
+    if notes is not None and not notes_link(notes):
+        raise ProtocolError(f"notes are an https address of at most {NOTES_MAX} characters")
     payload = {"state": state.value} | ({"version": version} if version else {}) | ({"notes": notes} if notes else {})
     return envelope("update.status", payload)
 

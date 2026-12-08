@@ -19,6 +19,7 @@ from packaging.requirements import Requirement
 from packaging.version import InvalidVersion, Version
 
 from nestor_satellite.update import Updater
+from nestor_satellite.wire import notes_link
 
 INDEX = "https://pypi.org/pypi"
 NOTES_LINKS = ("changelog", "release notes", "releases", "changes")  # project URL labels, lowercased
@@ -60,7 +61,7 @@ class PypiUpdater(Updater):
         if newest is None or newest <= Version(self.running):
             return None
         links = {str(k).lower(): v for k, v in ((page.get("info") or {}).get("project_urls") or {}).items()}
-        declared = next((links[k] for k in NOTES_LINKS if _link(links.get(k))), None)
+        declared = next((links[k] for k in NOTES_LINKS if notes_link(links.get(k))), None)
         self._notes[str(newest)] = declared or f"https://pypi.org/project/{self.name}/{newest}/"
         return str(newest)
 
@@ -106,11 +107,6 @@ def _version(text: str) -> Version | None:
         return Version(text)
     except InvalidVersion:
         return None
-
-
-def _link(url: object) -> bool:
-    """An address `update.status` can carry as notes."""
-    return isinstance(url, str) and url.startswith("https://") and len(url) <= 512 and " " not in url
 
 
 def _installable(files: object) -> bool:
