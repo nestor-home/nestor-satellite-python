@@ -167,6 +167,48 @@ def test_the_sdk_reads_the_households_word_as_the_schema_gives_it(
     assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
 
 
+TURN = {
+    "urls": ["turn:turn.example.org:3478?transport=udp", "turns:turn.example.org:5349?transport=tcp"],
+    "username": "1765400000:enceinte-salon",
+    "credential": "c2VjcmV0",
+}
+STUN = {"urls": ["stun:turn.example.org:3478"]}
+SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credential"]),
+           wire.IceServer(tuple(STUN["urls"])))  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("message_type", "payload", "expected"),
+    [("welcome", {"device_id": "d", "room": "salon", "capabilities": [], "ice": [TURN, STUN]},
+      wire.Welcome("d", "salon", frozenset(), ice=SERVERS)),
+     ("intent.ice", {"servers": [TURN, STUN]}, wire.IceIntent(SERVERS)),
+     ("intent.ice", {"servers": []}, wire.IceIntent(()))],
+    ids=["welcome with its servers", "new servers", "no servers any more"],
+)  # fmt: skip
+def test_the_sdk_reads_the_ice_servers_as_the_schema_gives_them(
+    message_type: str, payload: dict[str, Any], expected: object
+) -> None:
+    """The published server does not send them yet: their schemas are the core's of the next release."""
+    data = {"type": message_type, "id": "m-1", "at": "2026-12-10T12:00:00+00:00", "payload": payload}
+    _validator(f"{message_type}.json").validate(data)
+    assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
+
+
+@pytest.mark.parametrize(
+    "servers",
+    [[{"urls": []}], [{"urls": ["http://turn.example.org"]}], [{"urls": ["turn:t"] * 9}],
+     [{"urls": ["turn:t"], "username": "u"}], [{"urls": ["turn:t"], "credential": "c"}],
+     [{"urls": ["turn:t"], "username": 1, "credential": "c"}], ["stun:t"], [STUN] * 5],
+    ids=["no address", "not stun or turn", "too many addresses", "a username alone", "a credential alone",
+         "a username not a string", "an address, not a server", "too many servers"],
+)  # fmt: skip
+def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers: list[dict[str, Any]]) -> None:
+    data = {"type": "intent.ice", "id": "m-1", "at": "2026-12-10T12:00:00+00:00", "payload": {"servers": servers}}
+    assert not _validator("intent.ice.json").is_valid(data)
+    with pytest.raises(ProtocolError):
+        wire.parse(data)
+
+
 @pytest.mark.parametrize(
     ("sent", "expected"),
     [
