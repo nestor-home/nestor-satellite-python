@@ -28,7 +28,6 @@ from typing import cast
 
 import httpx
 import numpy as np
-import onnxruntime
 from sherpa_onnx import KeywordSpotter
 
 from nestor_satellite.resampling import Resampler
@@ -193,6 +192,8 @@ class SileroVad(VoiceActivity):
 
     def __init__(self, threshold: float = 0.5) -> None:
         """`threshold`: the probability of speech from which a step is speech, from 0 to 1."""
+        import onnxruntime  # here: on a Hyper-V guest, its import writes a warning on stderr it cannot be told not to
+
         self._threshold = threshold
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
