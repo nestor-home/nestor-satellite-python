@@ -49,7 +49,7 @@ LISTEN_AFTER_S = 3.0  # W5: how recently the core's voice must have been played 
 BACKLOG_S = 5.0  # awake, what waits for the audio connection at most (the oldest is dropped)
 SPEECH_ON_S = 0.2  # W6: speech this long before saying people speak
 SPEECH_OFF_S = 1.0  # and silence this long before saying they stopped
-ONSET = 5  # frames a voice activity may take to tell speech began (Silero: 3): never skipped before speech
+ONSET = 5  # frames a voice activity may take to tell speech began (Silero: 2): never skipped before speech
 VOICED_PEAK = 256  # a frame of the core's voice louder than this (of 32767) is its voice, not silence
 
 

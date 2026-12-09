@@ -9,10 +9,13 @@
   missed or heard too often; variants ("Ritchie" for "Richie") help. It is downloaded once from sherpa-onnx's GitHub
   releases, checked against its size and SHA-256 and kept in the cache (`keywords_model`). Another keyword spotting
   model of sherpa-onnx is a folder.
-- `SileroVad`: Silero VAD (https://github.com/snakers4/silero-vad, MIT), run by pysilero-vad (MIT).
+- `SileroVad`: Silero VAD v6.3 (https://github.com/snakers4/silero-vad, MIT), run by ONNX Runtime (MIT). Its 1.2 MB
+  model ships in the SDK's wheel (`silero/`), a data file a wheel cannot keep for an extra: nothing to download.
 
-Both read 16 kHz audio, which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. No engine
-for a model trained for a word ships yet: give one to `WakeEngines(models=...)` by its format.
+Both run with one thread: they are called on the event loop for every frame, and a small model gains nothing from more
+threads, while waiting for them on a busy machine held the loop for seconds. Both read 16 kHz audio,
+which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. No engine for a model trained for
+a word ships yet: give one to `WakeEngines(models=...)` by its format.
 """
 
 import hashlib
@@ -21,10 +24,11 @@ import tarfile
 import tempfile
 import unicodedata
 from pathlib import Path
+from typing import cast
 
 import httpx
 import numpy as np
-from pysilero_vad import SileroVoiceActivityDetector
+from sherpa_onnx import KeywordSpotter
 
 from nestor_satellite.resampling import Resampler
 from nestor_satellite.wake import DETECTION_RATE, Detection, VoiceActivity, WakeSpec, WakeWord, cache_dir
@@ -35,6 +39,10 @@ KEYWORDS_MODEL = "sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01"
 KEYWORDS_URL = f"https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/{KEYWORDS_MODEL}.tar.bz2"
 KEYWORDS_SHA256 = "f170013b4716e41b62b9bfd809687c207cef798ef9bc6534d524e17af9b6561a"
 KEYWORDS_SIZE = 17_626_723
+SILERO_MODEL = Path(__file__).parent / "silero" / "silero_vad.onnx"
+SILERO_STEP = 512  # the samples Silero reads at a time (32 ms)
+SILERO_CONTEXT = 64  # and the end of the step before, given with each step
+FULL_SCALE = np.float32(1 / 32768)  # 16-bit samples to Silero's -1 to 1
 WORD_START = "▁"  # how the keyword spotting model marks the start of a word
 
 
@@ -126,8 +134,6 @@ class KeywordWakeWord(WakeWord):
     def __init__(self, spec: WakeSpec, folder: Path) -> None:
         """`folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in ONNX, the int8 ones when
         there are both, and `tokens.txt`)."""
-        from sherpa_onnx import KeywordSpotter
-
         self.word = spec.word
         tokens = folder / "tokens.txt"
         if not tokens.is_file():
@@ -181,24 +187,39 @@ class Keywords:
 
 
 class SileroVad(VoiceActivity):
+    """Each 32 ms step is speech when Silero's probability of speech for it reaches the threshold, as soon as it does
+    and with no hysteresis: what a satellite does with it (`WakeGate`) keeps its own times."""
+
     def __init__(self, threshold: float = 0.5) -> None:
-        """`threshold`: the probability of speech from which a frame is speech, from 0 to 1."""
-        self.threshold = threshold
-        self._model = SileroVoiceActivityDetector()
-        self._down = Resampler(DETECTION_RATE)
-        self._waiting = bytearray()  # Silero reads 32 ms at a time: what is left of the frames until then
-        self._speech = False
+        """`threshold`: the probability of speech from which a step is speech, from 0 to 1."""
+        import onnxruntime  # here: on a Hyper-V guest, its import writes a warning on stderr it cannot be told not to
+
+        self._threshold = threshold
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        self._model = onnxruntime.InferenceSession(str(SILERO_MODEL), options, providers=["CPUExecutionProvider"])
+        self._rate = np.array(DETECTION_RATE, np.int64)
+        self._window = np.zeros((1, SILERO_CONTEXT + SILERO_STEP), np.float32)  # the context, then the step
+        self._samples = self._window[0]
+        self.reset()
 
     def speech(self, pcm: bytes, sample_rate: int) -> bool:
-        self._waiting += self._down(pcm, sample_rate)
-        size = self._model.chunk_bytes()
-        while len(self._waiting) >= size:
-            self._speech = self._model(bytes(self._waiting[:size])) >= self.threshold
-            del self._waiting[:size]
+        heard = np.frombuffer(self._down(pcm, sample_rate), np.int16)
+        while len(heard):
+            taken = min(len(heard), len(self._samples) - self._filled)
+            np.multiply(heard[:taken], FULL_SCALE, out=self._samples[self._filled : self._filled + taken])
+            self._filled, heard = self._filled + taken, heard[taken:]
+            if self._filled == len(self._samples):
+                inputs = {"input": self._window, "state": self._state, "sr": self._rate}
+                probability, self._state = cast("list[np.ndarray]", self._model.run(None, inputs))
+                self._speech = bool(probability[0, 0] >= self._threshold)
+                self._samples[:SILERO_CONTEXT] = self._samples[-SILERO_CONTEXT:]
+                self._filled = SILERO_CONTEXT
         return self._speech
 
     def reset(self) -> None:
-        self._model.reset()
+        self._state = np.zeros((2, 1, 128), np.float32)
         self._down = Resampler(DETECTION_RATE)
-        self._waiting.clear()
+        self._samples[:SILERO_CONTEXT] = 0
+        self._filled = SILERO_CONTEXT
         self._speech = False

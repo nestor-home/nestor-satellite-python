@@ -12,7 +12,7 @@ from nestor_satellite import AudioSource, Detection, WakeSpec, WakeWord, detecto
 from nestor_satellite.detectors import Keywords, KeywordWakeWord, SileroVad, keywords_model, spell, tuning
 from nestor_satellite.i18n import Messages
 from nestor_satellite.resampling import Resampler
-from nestor_satellite.wake import DETECTION_RATE, WakeGate
+from nestor_satellite.wake import DETECTION_RATE, ONSET, WakeGate
 
 AUDIO = Path(__file__).parent / "audio"
 FRAME = 960 * 2  # 20 ms at 48 kHz
@@ -111,6 +111,18 @@ def test_silero_tells_speech_from_silence() -> None:
     assert not any(said[:20]), "the silence before"
     assert sum(said[30:120]) > 60, "the sentence"
     assert not any(said[-20:]), "the silence after"
+
+
+@pytest.mark.parametrize("clip", ["garden.wav", "hey-jarvis-lights.wav"])
+def test_silero_tells_speech_as_soon_as_its_first_step_of_speech_ends(clip: str) -> None:
+    """A 32 ms step is told when it ends: at most two 20 ms frames after the first sound, well within what a
+    satellite keeps before speech (`ONSET`)."""
+    frames = recorded(clip)
+    vad = SileroVad()
+    said = [vad.speech(pcm, 48_000) for pcm in frames]
+    first = next(i for i, pcm in enumerate(frames) if loud(pcm))
+    assert not any(said[:first]), "nothing before the first sound"
+    assert said.index(True) - first <= 2 < ONSET
 
 
 class Clip(AudioSource):
