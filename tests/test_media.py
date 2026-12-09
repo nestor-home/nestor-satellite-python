@@ -17,7 +17,7 @@ import pytest
 from aiortc import MediaStreamTrack, RTCPeerConnection, RTCSessionDescription
 from nestor.adapters.channels.satellites.channel import SatellitesChannel
 from nestor.modules.journal import Journal
-from nestor.modules.satellites import MediaEnd, MediaSessions, Purpose, Viewer, pairing_uri
+from nestor.modules.satellites import MediaEnd, MediaSessions, Purpose, Viewer, WakeWords, pairing_uri
 from nestor.modules.satellites import Pairing as Service
 from nestor.modules.satellites import PairingMethod as ServerMethod
 from nestor.modules.satellites import wire as server
@@ -359,7 +359,7 @@ async def home() -> AsyncGenerator[tuple[MediaSessions, Service, MemoryBlobStore
     journal = Journal(MemoryEventLog())
     pairing, blobs, port = Service(journal), MemoryBlobStore(), _free_port()
     channel = SatellitesChannel("satellites", host="127.0.0.1", port=port)  # no voice: it relays media only
-    channel.host_satellites(pairing, journal)
+    channel.host_satellites(pairing, journal, WakeWords(journal, MemoryBlobStore(), default="Nestor"))
     relay = channel.media_relay()
     assert relay is not None, "the core's media extra is installed for the tests"
     media = MediaSessions(journal, pairing, relay, blobs)

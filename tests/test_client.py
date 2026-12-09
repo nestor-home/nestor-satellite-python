@@ -489,7 +489,7 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             assert device.wake()
             assert (await link.next_of("observation.wake"))["payload"] == {"by": "manual"}
             assert await heard(session, loud=True), "awake: the room (W3)"
-            await link.send(server.SleepIntent(reason=SleepReason.ANSWERED), id="sleep-1")
+            await link.send(server.SleepIntent(reason=SleepReason.ENDED), id="sleep-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "sleep-1"}
             assert await heard(session, loud=False)
             assert not await heard(session, loud=True, frames=25), "asleep again (W4)"
