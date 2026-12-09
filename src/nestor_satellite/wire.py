@@ -398,11 +398,12 @@ def _ice_server(value: Any) -> IceServer:
         raise ValueError(f"expected 1 to {ICE_URLS_MAX} addresses of an ICE server")
     if not all(_ice_text(url) and _ICE_URL.fullmatch(url) for url in urls):
         raise ValueError("expected stun:, stuns:, turn: or turns: addresses")
-    given = {"username", "credential"} & value.keys()  # both or neither, absent and never null
-    if given and not (len(given) == 2 and _ice_text(value["username"]) and _ice_text(value["credential"])):
-        raise ValueError("expected a username and a credential together, or neither")
-    if not given and any(url.startswith(("turn:", "turns:")) for url in urls):
-        raise ValueError("expected a username and a credential with a TURN server")
+    given = {"username", "credential"} & value.keys()  # absent and never null
+    if any(url.startswith(("turn:", "turns:")) for url in urls):
+        if not (_ice_text(value.get("username")) and _ice_text(value.get("credential"))):
+            raise ValueError("expected a username and a credential with a TURN server")
+    elif given:
+        raise ValueError("expected no username nor credential with a STUN server")
     return IceServer(tuple(urls), value.get("username"), value.get("credential"))
 
 

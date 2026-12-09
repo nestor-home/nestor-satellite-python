@@ -177,27 +177,18 @@ def test_a_tool_call_off_contract_is_refused() -> None:
      [{"urls": ["turn:t"], "username": 1, "credential": "c"}], ["stun:t"], [STUN] * 5, [{"urls": ["stun:"]}],
      [{"urls": ["turn:t t"]}], [{"urls": ["turn:" + "t" * 508]}],
      [{"urls": ["turn:t"], "username": "", "credential": ""}],
-     [{"urls": ["turn:t"], "username": None, "credential": None}]],
+     [{"urls": ["turn:t"], "username": None, "credential": None}], [{"urls": ["turn:t"]}],
+     [{"urls": ["stun:t", "turns:t?transport=tcp"]}], [{"urls": ["stun:t"], "username": "u", "credential": "c"}]],
     ids=["no address", "not stun or turn", "too many addresses", "a username alone", "a credential alone",
          "a username not a string", "an address, not a server", "too many servers", "no host", "a space",
-         "an address too long", "empty credentials", "null credentials"],
+         "an address too long", "empty credentials", "null credentials", "a TURN server without credentials",
+         "a TURN address without credentials", "a STUN server with credentials"],
 )  # fmt: skip
 def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers: list[dict[str, Any]]) -> None:
     data = {"type": "intent.ice", "id": "m-1", "at": "2026-12-10T12:00:00+00:00", "payload": {"servers": servers}}
     assert not _validator("intent.ice.json").is_valid(data)
     with pytest.raises(ProtocolError):
         wire.parse(data)
-
-
-def test_a_turn_server_without_credentials_is_refused() -> None:
-    """A relay without credentials does not exist (libwebrtc would refuse the whole configuration); a STUN server
-    has none."""
-    for urls in (["turn:t"], ["stun:t", "turns:t?transport=tcp"]):
-        with pytest.raises(ProtocolError):
-            wire.parse({"type": "intent.ice", "id": "m-1", "payload": {"servers": [{"urls": urls}]}})
-    assert wire.parse({"type": "intent.ice", "id": "m-1", "payload": {"servers": [STUN]}}).message == wire.IceIntent(
-        (wire.IceServer(tuple(STUN["urls"])),)
-    )
 
 
 @pytest.mark.parametrize(
