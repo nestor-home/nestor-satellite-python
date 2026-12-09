@@ -8,7 +8,7 @@ version = "0.9.0"
 description = "Python SDK to write Nestor satellite drivers: pairing, the WebSocket link, text, and WebRTC audio and video as extras."
 readme = "README.md"
 license = "MIT"
-license-files = ["LICENSE"]
+license-files = ["LICENSE", "src/nestor_satellite/silero/LICENSE"]
 authors = [{ name = "Mathis Lambert" }]
 requires-python = ">=3.12"
 dependencies = [
@@ -41,6 +41,7 @@ opencv = ["opencv-python-headless>=4.10"]
 wake = [
     "av>=14",
     "numpy>=1.26",
+    "onnxruntime>=1.20",
     "sherpa-onnx>=2.0.3",
 ]
 # The machine's microphone and speaker (PortAudio). Without it, plug your own AudioSource/AudioSink.

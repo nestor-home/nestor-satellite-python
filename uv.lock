@@ -1317,6 +1317,7 @@ voice = [
 wake = [
     { name = "av" },
     { name = "numpy" },
+    { name = "onnxruntime" },
     { name = "sherpa-onnx" },
 ]
 
@@ -1344,6 +1345,7 @@ requires-dist = [
     { name = "fluent-runtime", specifier = ">=0.4.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "numpy", marker = "extra == 'wake'", specifier = ">=1.26" },
+    { name = "onnxruntime", marker = "extra == 'wake'", specifier = ">=1.20" },
     { name = "opencv-python-headless", marker = "extra == 'opencv'", specifier = ">=4.10" },
     { name = "packaging", specifier = ">=24" },
     { name = "sherpa-onnx", marker = "extra == 'wake'", specifier = ">=2.0.3" },
