@@ -128,6 +128,10 @@ async def test_a_satellite_written_with_the_sdk_conforms(driver: Callable[[], Dr
     assert (wakes <= checks) is device.voice, checks
     if device.voice:
         assert "offers no audio when audio is not allowed (A1)" in checks
+    gathers = "gathers its WebRTC candidates with the servers the core gave it last, with its own credentials (R1)"
+    assert (gathers in checks) is (device.voice or device.camera), checks
+    renews = "makes its voice again with the servers of intent.ice while it rests (R1)"
+    assert (renews in checks) is device.voice, checks
     updates = {"reports where its software stands (U1)", "never installs a version it did not report (U2)"}
     assert (updates <= checks) is (device.updater is not None), checks
     assert device.body.sent[:2] == ([True, True] if PERSON_DETECTION in names else []), "and it was valid"
