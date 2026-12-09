@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/nestor-home/nestor-satellite-python/compare/v0.9.0...v0.9.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* a device without wake engines names the model format it cannot read ([#84](https://github.com/nestor-home/nestor-satellite-python/issues/84)) ([6a034e6](https://github.com/nestor-home/nestor-satellite-python/commit/6a034e60862c223814acf7d2b3f0a0bb21d8c170))
+* tell speech on one thread, never holding the event loop ([#85](https://github.com/nestor-home/nestor-satellite-python/issues/85)) ([aba560a](https://github.com/nestor-home/nestor-satellite-python/commit/aba560aca8121ecd42847dd5e8585eaf5761532b))
+
 ## [0.9.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.8.1...v0.9.0) (2026-12-08)
 
 
