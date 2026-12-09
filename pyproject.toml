@@ -41,7 +41,6 @@ opencv = ["opencv-python-headless>=4.10"]
 wake = [
     "av>=14",
     "numpy>=1.26",
-    "pysilero-vad>=3.4.1",
     "sherpa-onnx>=2.0.3",
 ]
 # The machine's microphone and speaker (PortAudio). Without it, plug your own AudioSource/AudioSink.

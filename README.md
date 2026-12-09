@@ -98,7 +98,7 @@ An engine is a function of a `WakeSpec` (word, variants, sensitivity and, for a 
 its format) that returns a `WakeWord`. With the extra installed, the command listens for the household's word;
 `--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
 `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
-line wakes it, another cuts it off. sherpa-onnx and Silero VAD (MIT) come with the extra. See
+line wakes it, another cuts it off. sherpa-onnx comes with the extra, Silero VAD (MIT) with the SDK. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
 A driver with a command of its own takes the same audio arguments from `nestor_satellite.cli`:
