@@ -1,8 +1,9 @@
 """The server's pairing service and satellite gateway, served on a local port: what a satellite talks
 to in the link tests. Each accepted link is welcomed with what the device was allowed, and what it
 sends is kept; the test closes it as the core would. Media sessions the test opens on a link are
-answered by `Relay`, a WebRTC peer of aiortc as the core's relay would be. The household's wake word (`wake`) goes with
-the welcome, and the gateway serves its models (`models`, by their digest) to a device with its token."""
+answered by `Relay`, a WebRTC peer of aiortc as the core's relay would be. The household's wake word (`wake`) and the
+ICE servers (`ice`) go with the welcome, and the gateway serves its models (`models`, by their digest) to a device with
+its token."""
 
 import asyncio
 import contextlib
@@ -167,7 +168,9 @@ class Voice(Answering, AudioOffers):
 
 
 class Core:
-    def __init__(self, *, voice: bool = False, wake: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self, *, voice: bool = False, wake: dict[str, Any] | None = None, ice: list[dict[str, Any]] | None = None
+    ) -> None:
         self.service = Service(Journal(MemoryEventLog()))
         self.links: asyncio.Queue[Link] = asyncio.Queue()
         self.audio_offers = 0
@@ -175,6 +178,7 @@ class Core:
         self.voice = Voice() if voice else None
         self.url = ""
         self.wake = wake  # `welcome.wake`: the household's word, and its model
+        self.ice = ice  # `welcome.ice`: the servers that reach the core
         self.models: dict[str, bytes] = {}  # by their SHA-256
         self.fetched: list[str] = []  # the digest of each model a device fetched with its token, the core checking it
 
@@ -228,6 +232,8 @@ class Core:
         )
         if self.wake is not None and "audio.capture" in allowed:
             welcome["payload"]["wake"] = self.wake
+        if self.ice is not None:
+            welcome["payload"]["ice"] = self.ice
         await link.socket.send_text(json.dumps(welcome))
         self.links.put_nowait(link)
         with contextlib.suppress(Exception):  # until the device leaves, or the test closes the link

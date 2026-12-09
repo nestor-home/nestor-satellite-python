@@ -142,7 +142,6 @@ class Satellite:
         enrollment: str | None = None,
         locale: str | None = None,
         environ: Mapping[str, str] | None = None,
-        ice_servers: list[str] | None = None,
         cache: str | Path | None = None,
         poll_s: float = 1.0,
         backoff_s: tuple[float, float] = (0.5, 30.0),
@@ -154,8 +153,8 @@ class Satellite:
         `text_display(text, final)`: shows the assistant's words (`text.display`);
         `text_input`: a person can type on the device, sent with `send_text` (`text.input`);
         `source`, `sink`: the microphone and the speaker (`audio.capture`, `audio.playback`), over WebRTC:
-        they need `pip install nestor-satellite[voice]`. `ice_servers` (e.g.
-        `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
+        they need `pip install nestor-satellite[voice]`. Every WebRTC connection reaches the core through the ICE
+        servers the core gives (R1), never servers of the device's own.
         The microphone goes to the core only while the device is awake: from the household's wake word heard on the
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
@@ -200,13 +199,13 @@ class Satellite:
             raise ValueError(self.messages("no-core"))
         self.core, self.tokens = core.rstrip("/"), tokens
         audio = source is not None or sink is not None
-        self._audio: WebRtcAudio | None = _webrtc(ice_servers) if audio else None
+        self._audio: WebRtcAudio | None = _webrtc() if audio else None
         self._media: WebRtcMedia | None = None
         self._feed: CameraFeed | None = None
         if camera is not None:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
-            self._media = _webrtc_media(ice_servers)
+            self._media = _webrtc_media()
         device = manifest.device.id
         self.volume: Volume | None = None
         """The device's volume, 0 to 100, with a `sink`: the assistant's `volume` tool and the application (`level`,
@@ -278,6 +277,7 @@ class Satellite:
         self._backoff = backoff_s
         self._outbox: asyncio.Queue[dict[str, Any]] | None = None
         self.welcome: wire.Welcome | None = None
+        self._ice: tuple[wire.IceServer, ...] = ()  # the core's last (R1): each new WebRTC connection takes them
 
     async def run(self) -> None:
         """Run until cancelled, or until a newer link of this device replaces this one: pair when
@@ -482,7 +482,7 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, tool=tool, chime=self._chime)  # fmt: skip
+                                wake_word=wake_word, ice=self._renew_ice, tool=tool, chime=self._chime)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
@@ -497,7 +497,7 @@ class Satellite:
                         if (welcome := dispatcher.handle(raw)) is None or welcomed:
                             continue
                         waiting.reschedule(None)
-                        welcomed, self.welcome, self._outbox = True, welcome, outbox
+                        welcomed, self.welcome, self._outbox, self._ice = True, welcome, outbox, welcome.ice
                         if self._gate is not None:
                             self._gate.linked()
                         if welcome.wake is not None:
@@ -549,7 +549,7 @@ class Satellite:
         async def connect(intent: wire.MediaOpenIntent) -> None:
             video = await feed.open() if intent.video and feed is not None else None
             try:
-                await media.connect(http, device, token, intent.session, video=video,
+                await media.connect(http, device, token, intent.session, ice=self._ice, video=video,
                                     source=self._gate.tap() if intent.audio and self._gate is not None else None,
                                     sink=self._sink if intent.audio else None)  # fmt: skip
             finally:
@@ -584,6 +584,7 @@ class Satellite:
                     http,
                     self.manifest.device.id,
                     token,
+                    ice=self._ice,
                     source=self._gate if AUDIO_CAPTURE in allowed else None,
                     sink=self._sink if AUDIO_PLAYBACK in allowed else None,
                     on_played=self._played,
@@ -599,6 +600,10 @@ class Satellite:
             if failure is not None:
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))
             await asyncio.sleep(delay)
+
+    def _renew_ice(self, servers: tuple[wire.IceServer, ...]) -> None:
+        """The core's new servers (`intent.ice`): for the next connections; those established keep theirs (R1)."""
+        self._ice = servers
 
     def _unreachable(self) -> None:
         """Woken with no audio to the core: linked to a core that does not take this microphone, it only logs it;
@@ -647,18 +652,18 @@ def _close(code: int | None) -> int | None:
         return code
 
 
-def _webrtc(ice_servers: list[str] | None) -> "WebRtcAudio":
+def _webrtc() -> "WebRtcAudio":
     try:
         from nestor_satellite.webrtc import WebRtcAudio
     except ImportError as error:
         raise RuntimeError("a microphone or a speaker needs `pip install nestor-satellite[voice]`") from error
-    return WebRtcAudio(ice_servers)
+    return WebRtcAudio()
 
 
-def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
+def _webrtc_media() -> "WebRtcMedia":
     from nestor_satellite.webrtc import WebRtcMedia  # importable: the camera or the audio needed it already
 
-    return WebRtcMedia(ice_servers)
+    return WebRtcMedia()
 
 
 def _resampler() -> "Resampler":

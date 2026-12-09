@@ -57,6 +57,7 @@ from nestor_satellite import (
 
 from .core import Core, Session
 from .room import Hum
+from .turn import Turn
 
 DEVICE = Device("capteur-entree", "esp32", "entree")
 URI = "nestor+https://nestor.example.org/proxy/?code=K7QF-2M9X"
@@ -452,8 +453,35 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
     monkeypatch.setattr(webrtc, "RTCPeerConnection", lambda *args, **kwargs: peers.append(args) or None)
     async with httpx.AsyncClient(base_url="http://core") as http:
         with pytest.raises(OSError, match="busy"):
-            await webrtc.WebRtcAudio().connect(http, "enceinte", "nst1_x", source=Refused(), sink=None)
+            await webrtc.WebRtcAudio().connect(http, "enceinte", "nst1_x", ice=(), source=Refused(), sink=None)
     assert not peers, "no peer connection is opened for a microphone that failed"
+
+
+async def test_each_new_connection_reaches_the_core_through_the_servers_it_gave_last_with_their_credentials(
+    tmp_path: Path,
+) -> None:
+    """R1: the voice through the welcome's servers; renewed by `intent.ice`, the voice keeps its connection and a call
+    opened after goes through the new ones."""
+    async with Turn({"1:enceinte": "first", "2:enceinte": "second"}).serving() as turn:
+        relay = f"turn:127.0.0.1:{turn.port}?transport=udp"
+        given = [{"urls": [relay], "username": "1:enceinte", "credential": "first"}]
+        async with Core(voice=True, ice=given).serving() as core:
+            assert core.voice is not None
+            uri = await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK])
+            device = linked(core, tmp_path, uri, source=SilenceSource(), sink=RecordingSink(), display=Screen())
+            async with running(device):
+                link = await core.next_link()
+                await core.voice.next()
+                assert turn.authenticated == ["1:enceinte"], "through the welcome's server"
+                renewed = [{"urls": [relay], "username": "2:enceinte", "credential": "second"}]
+                await link.send_raw("intent.ice", {"servers": renewed}, "ice-1")
+                assert (await link.next_of("ack"))["payload"] == {"of": "ice-1"}
+                await asyncio.sleep(0.3)
+                assert core.audio_offers == 1, "the voice's connection is not offered again"
+                core.relay.opened.add("call-1")
+                await link.send(server.MediaOpenIntent(session="call-1", video=False, audio=True, max_s=60))
+                await core.relay.next()
+                assert turn.authenticated == ["1:enceinte", "2:enceinte"], "the call, through the new servers"
 
 
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
