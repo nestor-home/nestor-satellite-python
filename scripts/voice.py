@@ -1,5 +1,6 @@
 """Record the clips the SDKs play to say a device code, and the sentences they say by themselves
-(`src/nestor_satellite/voice/`), with Kokoro.
+(`src/nestor_satellite/voice/`), with Kokoro; and make the sounds of `speech.SOUNDS` (the chime of
+`intent.acknowledge`), synthesised here.
 
     uv run --with kokoro-onnx==0.6.1 python scripts/voice.py
 
@@ -27,7 +28,7 @@ from av import AudioFrame, AudioResampler
 from kokoro_onnx import EspeakConfig, Kokoro
 
 from nestor_satellite.i18n import LANGUAGES, Messages
-from nestor_satellite.speech import SENTENCES, key, pieces
+from nestor_satellite.speech import SENTENCES, SOUNDS, key, pieces
 
 OUT = Path(__file__).parent.parent / "src" / "nestor_satellite" / "voice"
 CACHE = Path.home() / ".cache" / "nestor-satellite-voice"
@@ -77,6 +78,29 @@ def say(kokoro: Kokoro, lang: str, text: str) -> bytes:
     )
 
 
+def write(path: Path, pcm: bytes) -> None:
+    with wave.open(str(path), "wb") as clip:
+        clip.setnchannels(1)
+        clip.setsampwidth(2)
+        clip.setframerate(RATE)
+        clip.writeframes(pcm)
+
+
+def acknowledge() -> bytes:
+    """Two soft bell notes going up a fifth (A5, then E6), each fading out: short, and never mistaken for speech."""
+    time = np.arange(int(RATE * 0.22)) / RATE
+    chime = np.zeros_like(time)
+    for start, pitch in ((0.0, 880.0), (0.07, 1318.5)):
+        t = np.clip(time - start, 0, None)
+        bell = np.sin(2 * np.pi * pitch * t) + 0.25 * np.sin(2 * np.pi * 2 * pitch * t)
+        envelope = np.where(time >= start, np.exp(-t / 0.045) * np.minimum(t / 0.004, 1), 0)
+        chime += bell * envelope
+    return (chime * (0.5 * 32767 / np.abs(chime).max())).astype(np.int16).tobytes()
+
+
+SYNTHESISED = {"acknowledge": acknowledge}
+
+
 def name(text: str) -> str:
     ascii_text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode()
     return "-".join("".join(c if c.isalnum() else " " for c in ascii_text.lower()).split())
@@ -100,13 +124,12 @@ def main() -> None:
             (OUT / lang).mkdir(parents=True)
             for text, spoken in texts.items():
                 clips[text] = f"{lang}/{name(text)}.wav"
-                with wave.open(str(OUT / clips[text]), "wb") as clip:
-                    clip.setnchannels(1)
-                    clip.setsampwidth(2)
-                    clip.setframerate(RATE)
-                    clip.writeframes(say(kokoro, lang, spoken))
+                write(OUT / clips[text], say(kokoro, lang, spoken))
             languages[lang] = clips
-    index = {"sample_rate": RATE, "pauses_ms": PAUSES_MS, "languages": languages}
+    sounds = {sound: f"{sound}.wav" for sound in SOUNDS}
+    for sound, path in sounds.items():
+        write(OUT / path, SYNTHESISED[sound]())
+    index = {"sample_rate": RATE, "pauses_ms": PAUSES_MS, "languages": languages, "sounds": sounds}
     (OUT / "index.json").write_text(json.dumps(index, indent=2, ensure_ascii=False) + "\n", "utf-8")
     (OUT / "LICENSE").write_text(LICENSE, "utf-8")
 
@@ -124,6 +147,10 @@ non-copyrighted audio), run by kokoro-onnx 0.6.1 (MIT):
 The clips are shared under the Creative Commons Attribution 4.0 International licence
 (https://creativecommons.org/licenses/by/4.0/). Attribution: "Voice: Kokoro-82M (hexgrad),
 French voice trained on the SIWIS French Speech Synthesis Database (Honnet et al., 2017)."
+
+acknowledge.wav, the chime played when a quick action succeeded, is synthesised by the same script
+(two sine notes, no recording) and dedicated to the public domain under CC0 1.0
+(https://creativecommons.org/publicdomain/zero/1.0/).
 """
 
 

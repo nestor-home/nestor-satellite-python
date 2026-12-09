@@ -36,42 +36,49 @@ logger = logging.getLogger(__name__)
 
 PAIRING_URI = "NESTOR_PAIRING_URI"  # nestor+http://host:port/?code=K7QF2M9X: the core and the code
 PAIRING_CODE = "NESTOR_PAIRING_CODE"  # the code alone, the core's address given separately
+FULL_VOLUME = 100  # the sound as it comes: the volume until one is kept
 RETRY_S = 5.0  # how long to wait when the core is busy and does not say
 
 
 class TokenStore:
     """One device's state for one core, in a JSON file readable by its owner only: its token once
-    paired, and the enrollment codes the core refused (their SHA-256 only), so that a restarted
-    device never presents one again (P5)."""
+    paired, the enrollment codes the core refused (their SHA-256 only), so that a restarted
+    device never presents one again (P5), and its volume when not the default 100 (`volume`)."""
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path).expanduser()
 
     def load(self, core: str, device_id: str) -> str | None:
-        saved = self._read(core, device_id)
-        return saved.get("token") if isinstance(saved.get("token"), str) else None
+        return _token(self._read(core, device_id))
 
     def save(self, core: str, device_id: str, token: str) -> None:
-        self._write(core, device_id, token, self.refused(core, device_id))
+        saved = self._read(core, device_id)
+        self._write(core, device_id, token, _refused(saved), _volume(saved))
 
     def forget(self) -> None:
-        """The core no longer knows the token: drop it, keep the refused codes."""
+        """The core no longer knows the token: drop it, keep the refused codes and the volume."""
         saved = self._file()
-        refused = saved.get("refused")
-        if not isinstance(refused, dict) or not refused:
+        refused, volume = _refused(saved), _volume(saved)
+        if not refused and volume == FULL_VOLUME:
             self.path.unlink(missing_ok=True)
             return
-        self._write(saved.get("core"), saved.get("device_id"), None, refused)
+        self._write(saved.get("core"), saved.get("device_id"), None, refused, volume)
 
     def refused(self, core: str, device_id: str) -> dict[str, str]:
         """The hashes of the enrollment codes the core refused, with why."""
-        refused = self._read(core, device_id).get("refused")
-        return {k: v for k, v in refused.items() if isinstance(v, str)} if isinstance(refused, dict) else {}
+        return _refused(self._read(core, device_id))
 
     def refuse(self, core: str, device_id: str, code: str, reason: str) -> None:
         saved = self._read(core, device_id)
-        token = saved.get("token") if isinstance(saved.get("token"), str) else None
-        self._write(core, device_id, token, self.refused(core, device_id) | {code_hash(code): reason})
+        self._write(core, device_id, _token(saved), _refused(saved) | {code_hash(code): reason}, _volume(saved))
+
+    def volume(self, core: str, device_id: str) -> int:
+        """The device's volume, 0 to 100; 100 (the sound unchanged) until one is kept."""
+        return _volume(self._read(core, device_id))
+
+    def keep_volume(self, core: str, device_id: str, level: int) -> None:
+        saved = self._read(core, device_id)
+        self._write(core, device_id, _token(saved), _refused(saved), level)
 
     def _file(self) -> dict[str, Any]:
         try:
@@ -86,16 +93,34 @@ class TokenStore:
             return {}  # another core's or device's state is useless here
         return saved
 
-    def _write(self, core: Any, device_id: Any, token: str | None, refused: dict[str, str]) -> None:
+    def _write(self, core: Any, device_id: Any, token: str | None, refused: dict[str, str], volume: int) -> None:
         state: dict[str, Any] = {"core": core, "device_id": device_id}
         if token is not None:
             state["token"] = token
         state["refused"] = refused
+        if volume != FULL_VOLUME:
+            state["volume"] = volume
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as file:
             json.dump(state, file)
         os.chmod(self.path, 0o600)  # whoever made the file, only its owner reads it
+
+
+def _token(saved: dict[str, Any]) -> str | None:
+    return saved.get("token") if isinstance(saved.get("token"), str) else None
+
+
+def _refused(saved: dict[str, Any]) -> dict[str, str]:
+    refused = saved.get("refused")
+    return {k: v for k, v in refused.items() if isinstance(v, str)} if isinstance(refused, dict) else {}
+
+
+def _volume(saved: dict[str, Any]) -> int:
+    level = saved.get("volume")
+    if isinstance(level, int) and not isinstance(level, bool) and 0 <= level <= FULL_VOLUME:
+        return level
+    return FULL_VOLUME
 
 
 def code_hash(code: str) -> str:

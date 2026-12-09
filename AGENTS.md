@@ -24,14 +24,20 @@ src/nestor_satellite/
 ├── codes.py      enrollment codes (Crockford base32) and pairing URIs (nestor+http://…/?code=…)
 ├── pairing.py    Pairing: device code or enrollment code, Display / Voice ports, TokenStore (token and
 │                 refused code hashes, mode 600)
-├── speech.py     RecordedVoice: the device code and a few sentences said from the clips in voice/ (`voice` extra)
+├── speech.py     RecordedVoice: the device code and a few sentences; the acknowledgement's chime (`sound`), from
+│                 voice/ (`voice` extra)
 ├── camera.py     Camera port, Frame, AvCamera (PyAV), OpenCvCamera, PiCamera (Picamera2), PatternCamera,
 │                 read_qr (ZXing-C++, the `qr` extra): enrollment.qr and video.capture
 ├── i18n.py       Messages: what people read and hear, from locales/<lang>/satellite.ftl (en, fr)
 ├── client.py     Satellite: pairing, the WebSocket link (hello/welcome, acks, observations, text, close
 │                 codes, reconnection), audio offered once welcomed
 ├── dispatch.py   Dispatcher: each message from the core to the body or the text display, acknowledged
-├── body.py       Body: what a driver overrides to carry out intents (identify included)
+├── body.py       Body: what a driver overrides to carry out intents (identify and acknowledge included) and to show
+│                 what occupies the device (engaged)
+├── engaged.py    Use, Engagement: what occupies the device (voice, call, live, snapshot, tool), counted by the SDK
+├── tools.py      Tools, Tool, ToolCalls: the device's own tools (device.tools), each call checked against its schema,
+│                 timed out and answered once
+├── volume.py     Volume: the device's volume, a gain on all it plays, the built-in `volume` tool, kept with the token
 ├── audio.py      AudioSource / AudioSink ports and doubles (no dependency)
 ├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
@@ -47,7 +53,7 @@ src/nestor_satellite/
 │                 the other SDKs), SileroVad (Silero VAD on ONNX Runtime, model in silero/): the `wake` extra, one thread each
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
-scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
+scripts/          voice.py records voice/ (Kokoro) and makes its sounds, voice_bench.py measures it (Whisper)
 tests/            behaviour tests, including the server's black-box conformance suite
 ```
 
@@ -73,7 +79,8 @@ tests/            behaviour tests, including the server's black-box conformance 
 7. **The voice clips are owned here.** `voice/` is recorded by `uv run --with kokoro-onnx==0.6.1 python
    scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record
    again, measure with `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
-   licence allows redistribution, written in `voice/LICENSE`.
+   licence allows redistribution, written in `voice/LICENSE`. The sounds of `speech.SOUNDS` (the chime of
+   `intent.acknowledge`) are synthesised by the same script, under CC0.
 8. **Voice is an extra.** The base package (pairing, link, text, intents, observations) never imports
    aiortc or PyAV (tested): `webrtc.py`, `video.py` and `speech.py` are imported only when a source,
    a sink or a camera is given. Text, audio and video capabilities follow from what the satellite is
@@ -91,6 +98,22 @@ tests/            behaviour tests, including the server's black-box conformance 
    continuous microphone, and a driver cannot bypass the gate. Engines of the `wake` extra have permissive licences
    only, their frontends and training data included. The sensitivity's mapping (`detectors.tuning`) is the same in
    the Rust and TypeScript SDKs: change it in all three.
+13. **The body hears what occupies the device, never the raw states.** `Body.engaged(uses)` gets the whole set each
+   time it changes; every part of the SDK that occupies the device (the voice, media sessions, still pictures, tool
+   calls) begins and ends its `Use` on the one `Engagement`. The names of `Use`, `Body.acknowledge`, the tools API and
+   their limits (20 tools, 9 s, 8000 characters of output, 500 of error) are the same in the TypeScript and Rust SDKs.
+14. **A tool call is answered once**, whatever happens, its result or why it failed: a schema checked against the
+   meta-schema when the tool is declared, arguments checked against it (a schema that cannot be checked is an error,
+   not a crash), the handler timed out before the core gives up (10 s) and counted as `Use.TOOL` until it has really
+   ended, an exception turned into its `error`, a call the household did not allow answered with an error. Calls end
+   with the link. `jsonschema` is imported only once a tool is declared.
+15. **One way into the speaker** (`audio.Playback`): the core's voice, calls, the recorded voice and the chime all write
+   through it, one write at a time, at the device's volume. The chime is inserted whole between two frames, and
+   skipped while the recorded voice speaks or a call is open. The same rule in the TypeScript and Rust SDKs.
+16. **The volume is the SDK's.** A device with a speaker declares the built-in tool `volume` itself (an application
+   tool of that name is refused); its name, description, schema, step (15), clamping (0 to 100), errors and output
+   text, its linear gain (`sample * level / 100`) and its place in the state file (`"volume"`, written only when not
+   100, kept when the token is forgotten) are the same in the TypeScript and Rust SDKs: change them in all three.
 
 ## Code conventions
 

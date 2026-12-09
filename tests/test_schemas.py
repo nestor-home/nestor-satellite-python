@@ -15,12 +15,16 @@ from referencing import Registry, Resource
 from nestor_satellite import (
     AUDIO_CAPTURE,
     PERSON_DETECTION,
+    TOOLS,
     Behavior,
     Capability,
     Device,
     Expression,
     Manifest,
     PairingMethod,
+    ProtocolError,
+    Risk,
+    ToolSpec,
     UpdateState,
     WakeBy,
     WakeEngine,
@@ -96,6 +100,52 @@ def test_what_the_sdk_sends_follows_the_schema_and_the_server_reads_it(message: 
 def test_what_listens_for_the_households_word_follows_the_schema(message: dict[str, Any]) -> None:
     """The published server does not read `observation.wake_word` yet: its schema is the core's of the next release."""
     _validator("observation.wake_word.json").validate(message)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [wire.tool_result("c-1", output="looking left"), wire.tool_result("c-1", output="x" * (wire.OUTPUT_MAX + 1)),
+     wire.tool_result("c" * wire.CALL_ID_MAX, error="the motors are off"),
+     wire.tool_result("c-1", error="x" * (wire.TOOL_ERROR_MAX + 1)),
+     wire.hello(Manifest(MANIFEST.device, (Capability(TOOLS),), tools=tuple(
+         ToolSpec(f"tool_{i}", "d" * 500, {"type": "object", "properties": {}}, Risk.WRITE) for i in range(20))),
+         "nst1_token")],
+    ids=["an output", "an output cut to its limit", "an error", "an error cut to its limit", "a manifest with tools"],
+)  # fmt: skip
+def test_what_the_sdk_says_of_its_tools_follows_the_schema(message: dict[str, Any]) -> None:
+    """The published server does not read tools yet: their schemas are the core's of the next release."""
+    _validator(f"{message['type']}.json").validate(message)
+
+
+def test_a_tool_result_holds_its_output_or_its_error() -> None:
+    for wrong in ({}, {"output": "ok", "error": "no"}):
+        with pytest.raises(ProtocolError):
+            wire.tool_result("c-1", **wrong)
+    with pytest.raises(ProtocolError):
+        wire.tool_result("", output="ok")
+
+
+@pytest.mark.parametrize(
+    ("message_type", "payload", "expected"),
+    [("intent.tool.call", {"call_id": "c-1", "name": "look_toward", "arguments": {"direction": "left"}},
+      wire.ToolCallIntent("c-1", "look_toward", {"direction": "left"})),
+     ("intent.acknowledge", {}, wire.AcknowledgeIntent()),
+     ("intent.sleep", {"reason": "ended"}, wire.SleepIntent()),
+     ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent())],
+    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech"],
+)  # fmt: skip
+def test_the_sdk_reads_tool_calls_acknowledgements_and_sleep_reasons_as_the_schema_gives_them(
+    message_type: str, payload: dict[str, Any], expected: object
+) -> None:
+    data = {"type": message_type, "id": "m-1", "at": "2026-12-09T12:00:00+00:00", "payload": payload}
+    _validator(f"{message_type}.json").validate(data)
+    assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
+
+
+def test_a_tool_call_off_contract_is_refused() -> None:
+    for payload in ({"call_id": "", "name": "nod", "arguments": {}}, {"call_id": "c", "name": "nod", "arguments": []}):
+        with pytest.raises(ProtocolError):
+            wire.parse({"type": "intent.tool.call", "id": "m-1", "payload": payload})
 
 
 @pytest.mark.parametrize(

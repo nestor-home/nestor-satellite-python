@@ -4,8 +4,8 @@ override what the device can do.
 Calls come from the network loop and must return at once: keep the state, animate elsewhere.
 """
 
+from nestor_satellite.engaged import Use
 from nestor_satellite.protocol import Behavior, Expression
-from nestor_satellite.wake import Waking
 
 
 class Body:
@@ -29,5 +29,11 @@ class Body:
     def connected(self, up: bool) -> None:
         """The link to the core came up (welcomed) or went down."""
 
-    def waking(self, state: Waking) -> None:
-        """The microphone fell asleep (only silence goes out) or woke (it goes to the core: show that it listens)."""
+    def acknowledge(self) -> None:
+        """A quick action a person asked succeeded: show it briefly (a nod), without a word. With a speaker, the SDK
+        also plays its short chime."""
+
+    def engaged(self, uses: frozenset[Use]) -> None:
+        """What occupies the device changed: `uses` is the whole set now (awake to the conversation, a call, a person
+        watching, a picture being taken, a tool running). Show that it is busy while it is not empty (a robot raises
+        its head), and at rest once it is."""

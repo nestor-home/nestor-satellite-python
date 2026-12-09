@@ -14,13 +14,15 @@ The link is one WebSocket that carries every message: `hello` (manifest and toke
 intents (acknowledged), observations and text both ways. The capabilities for text and audio follow
 from what was given too: `text_display` declares `text.display`, `text_input` declares `text.input`,
 a `source` `audio.capture` and a `sink` `audio.playback`, a `vad` `audio.speech_activity`, an `updater`
-`device.update`, a `camera` `video.capture` and `on_media` `media.indicator`. Audio travels over WebRTC
-(`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio allowed by a core that
-talks (`welcome.voice`). The microphone goes out only while the device is awake, from the household's wake word
-heard by its `wake` engines or `wake()` to the core's `intent.sleep` (`nestor_satellite.wake`); otherwise silence. The
-word is the one the core gives (`nestor_satellite.wake_word`). Sessions a
-person opens to watch or call through the device, and still pictures, are in `media`; updates of the device's
-software in `update`.
+`device.update`, a `camera` `video.capture`, `on_media` `media.indicator`, `tools` or a `sink` `device.tools` (a
+speaker offers the built-in `volume` tool, see `nestor_satellite.volume`), and a `sink` or `expression.emotion`
+`device.acknowledge` (a chime or a nod for `intent.acknowledge`). Audio
+travels over WebRTC (`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio
+allowed by a core that talks (`welcome.voice`). The microphone goes out only while the device is awake, from the
+household's wake word heard by its `wake` engines or `wake()` to the core's `intent.sleep` (`nestor_satellite.wake`);
+otherwise silence. The word is the one the core gives (`nestor_satellite.wake_word`). Sessions a person opens to watch
+or call through the device, and still pictures, are in `media`; updates of the device's software in `update`; the
+device's own tools in `tools`. What occupies the device (`engaged`) is told to the body.
 """
 
 import asyncio
@@ -40,12 +42,13 @@ import httpx
 import websockets
 
 from nestor_satellite import wire
-from nestor_satellite.audio import AudioSink, AudioSource
+from nestor_satellite.audio import AudioSink, AudioSource, Playback
 from nestor_satellite.backoff import Backoff
 from nestor_satellite.body import Body
 from nestor_satellite.camera import Camera, read_qr
 from nestor_satellite.codes import Enrollment, InvalidEnrollment
 from nestor_satellite.dispatch import Dispatcher, TextDisplay
+from nestor_satellite.engaged import Engagement, Use
 from nestor_satellite.i18n import Messages
 from nestor_satellite.media import Indicator, MediaSessions, VoiceHold
 from nestor_satellite.pairing import (
@@ -59,13 +62,16 @@ from nestor_satellite.pairing import (
     Voice,
 )
 from nestor_satellite.protocol import (
+    ACKNOWLEDGE,
     AUDIO_CAPTURE,
     AUDIO_PLAYBACK,
+    EXPRESSION,
     MEDIA_INDICATOR,
     PERSON_DETECTION,
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    TOOLS,
     UPDATE,
     VIDEO_CAPTURE,
     Capability,
@@ -73,7 +79,9 @@ from nestor_satellite.protocol import (
     PairingMethod,
     ProtocolError,
 )
+from nestor_satellite.tools import ToolCalls, Tools
 from nestor_satellite.update import Updater, Updates
+from nestor_satellite.volume import Volume
 from nestor_satellite.wake import DETECTION_RATE, VoiceActivity, WakeEngines, WakeGate, WakeSpec, Waking, cache_dir
 from nestor_satellite.wake_word import WakeWords
 
@@ -91,8 +99,9 @@ WELCOME_S = 15.0  # the core answers `hello` well within this (it closes a late 
 AUDIO = frozenset({AUDIO_CAPTURE, AUDIO_PLAYBACK})
 # Declared from what is given, never by hand.
 WIRED = frozenset(
-    {TEXT_INPUT, TEXT_DISPLAY, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, UPDATE, VIDEO_CAPTURE, MEDIA_INDICATOR}
-)
+    {TEXT_INPUT, TEXT_DISPLAY, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, UPDATE, VIDEO_CAPTURE, MEDIA_INDICATOR,
+     TOOLS, ACKNOWLEDGE}
+)  # fmt: skip
 
 
 class Close(IntEnum):
@@ -128,6 +137,7 @@ class Satellite:
         camera: Camera | None = None,
         on_media: Indicator | None = None,
         updater: Updater | None = None,
+        tools: Tools | None = None,
         enrolls_by: Iterable[PairingMethod] = (),
         enrollment: str | None = None,
         locale: str | None = None,
@@ -163,6 +173,8 @@ class Satellite:
         `on_media(active)`: shows when something is filmed or heard in a session, or a picture taken (a light, a
         screen), returns at once (`media.indicator`).
         `updater`: how the software in `manifest.software` is updated when a person asks (`device.update`).
+        `tools`: what the assistant can ask the device to do, listed in the manifest (`device.tools`); with a `sink`,
+        the SDK adds its own `volume` tool (an application tool of that name is refused).
         `enrolls_by`: `PairingMethod.INPUT` when the driver can take a code typed on the device (`enroll`).
         `enrollment`: a pairing URI or an enrollment code from the device's configuration; by default
         `NESTOR_PAIRING_URI`, else `NESTOR_PAIRING_CODE`, from `environ` (the process environment).
@@ -173,7 +185,8 @@ class Satellite:
         if declared := sorted(manifest.names & WIRED):
             raise ValueError(
                 f"{', '.join(declared)} follow from what the satellite is given (text_display, text_input, "
-                "source, sink, vad, updater, camera, on_media): do not declare them"
+                "source, sink, vad, updater, camera, on_media, tools; a sink or expression.emotion): "
+                "do not declare them"
             )
         if source is None and (wake is not None or vad is not None):
             raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
@@ -194,7 +207,20 @@ class Satellite:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
             self._media = _webrtc_media(ice_servers)
-        self._recorded: RecordedVoice | None = _recorded_voice(sink, self.messages) if sink is not None else None
+        device = manifest.device.id
+        self.volume: Volume | None = None
+        """The device's volume, 0 to 100, with a `sink`: the assistant's `volume` tool and the application (`level`,
+        `set`, e.g. from buttons) change the same level, kept across restarts."""
+        self._sink: Playback | None = None  # one way in for everything it plays
+        offered = tools or Tools()
+        if sink is not None:
+            keep = functools.partial(tokens.keep_volume, self.core, device)
+            self.volume = Volume(tokens.volume(self.core, device), keep, self.messages)
+            self._sink = Playback(sink, self.volume)
+            offered = offered.with_built_in(self.volume.tool())
+        self._recorded: RecordedVoice | None = (
+            _recorded_voice(self._sink, self.messages) if self._sink is not None else None
+        )
         speech = self._recorded if display is None and voice is None else None
         wired = [
             name
@@ -202,19 +228,22 @@ class Satellite:
                                 (AUDIO_CAPTURE, source is not None), (AUDIO_PLAYBACK, sink is not None),
                                 (SPEECH_ACTIVITY, vad is not None),
                                 (UPDATE, updater is not None), (VIDEO_CAPTURE, camera is not None),
-                                (MEDIA_INDICATOR, on_media is not None))
+                                (MEDIA_INDICATOR, on_media is not None), (TOOLS, bool(offered)),
+                                (ACKNOWLEDGE, sink is not None or EXPRESSION in manifest.names))
             if given
         ]  # fmt: skip
         self.manifest = replace(
             manifest,
             capabilities=(*(Capability(name) for name in wired), *manifest.capabilities),
             pairing_methods=_methods(display, voice or speech, camera, enrolls_by),
+            tools=offered.specs,
         )
         self.body = body or Body()
+        self._engagement = Engagement(self.body.engaged)
+        self._tools = offered
         self._text_display = text_display
-        self._sink = sink
         self._gate = (
-            WakeGate(source, word=None, vad=vad, send=self._offer, changed=self.body.waking,
+            WakeGate(source, word=None, vad=vad, send=self._offer, changed=self._voice,
                      messages=self.messages, unreachable=self._unreachable,
                      resample=_resampler() if wake is not None or vad is not None else None)
             if source is not None
@@ -233,7 +262,6 @@ class Satellite:
             if updater is not None
             else None
         )
-        device = self.manifest.device.id
         self._pairing = Pairing(
             self.manifest,
             messages=self.messages,
@@ -332,9 +360,9 @@ class Satellite:
         return self._words is not None and self._words.engines is not None
 
     @property
-    def waking(self) -> Waking:
-        """Where the microphone stands: asleep or awake."""
-        return self._microphone().state
+    def engaged(self) -> frozenset[Use]:
+        """What occupies the device now, as the body was last told."""
+        return self._engagement.uses
 
     def wake(self) -> bool:
         """A person woke the device (a button, a touch, its program): its microphone goes to the core at once, until
@@ -345,6 +373,21 @@ class Satellite:
     def cancel(self) -> bool:
         """A person cut the device off while awake: back to sleep, the core told. `False` when it was not awake."""
         return self._microphone().cancel()
+
+    def _voice(self, state: Waking) -> None:
+        if state is Waking.AWAKE:
+            self._engagement.begin(Use.VOICE)
+        else:
+            self._engagement.end(Use.VOICE)
+
+    def _chime(self) -> None:
+        """`intent.acknowledge`, on a speaker the household allowed: between two frames of the core's voice, never over
+        what the recorded voice says or a call."""
+        if self._sink is None or not self._allows(AUDIO_PLAYBACK):
+            return
+        if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
+            return
+        self._sink.insert(_sound("acknowledge", self._sink.sample_rate))
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
@@ -423,10 +466,23 @@ class Satellite:
                 self._words.given(setting, http, f"/satellites/{self.manifest.device.id}/wake-model", token,
                                   lambda message: self._offer(AUDIO_CAPTURE, message))  # fmt: skip
 
+        calls = (
+            ToolCalls(self._tools, outbox.put_nowait, engagement=self._engagement, messages=self.messages)
+            if self._tools
+            else None
+        )
+
+        def tool(call: wire.ToolCallIntent) -> None:
+            """Every call is answered: by its tool, or with why none runs."""
+            if calls is not None and self._allows(TOOLS):
+                calls.handle(call)
+            else:
+                outbox.put_nowait(wire.tool_result(call.call_id, error="this device's tools are not allowed"))
+
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word)  # fmt: skip
+                                wake_word=wake_word, tool=tool, chime=self._chime)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
@@ -470,6 +526,8 @@ class Satellite:
                 await voice.end()
                 if sessions is not None:
                     await sessions.close()
+                if calls is not None:
+                    await calls.close()
                 if updates is not None:
                     updates.unlinked()
                 for task in tasks:
@@ -506,6 +564,7 @@ class Satellite:
             still=feed.still if feed is not None else None,
             reply=outbox.put_nowait,
             voice=voice,
+            engagement=self._engagement,
             messages=self.messages,
             on_media=self._on_media,
         )
@@ -612,6 +671,12 @@ def _recorded_voice(sink: AudioSink, messages: Messages) -> "RecordedVoice":
     from nestor_satellite.speech import RecordedVoice  # the voice extra is there: audio needs it
 
     return RecordedVoice(sink, messages)
+
+
+def _sound(name: str, rate: int) -> bytes:
+    from nestor_satellite.speech import sound  # the voice extra is there: a speaker needs it
+
+    return sound(name, rate)
 
 
 def _feed(camera: Camera) -> "CameraFeed":

@@ -27,6 +27,9 @@ class Recorder(Body):
     def connected(self, up: bool) -> None:
         self.calls.append(("connected", up))
 
+    def acknowledge(self) -> None:
+        self.calls.append(("acknowledge", None))
+
 
 def raw(kind: str, payload: dict[str, Any], id: str = "m-1") -> str:
     return json.dumps({"type": kind, "id": id, "at": "2026-10-30T12:00:00+00:00", "payload": payload})
@@ -48,6 +51,17 @@ def test_intents_reach_the_body_and_are_acknowledged_by_id() -> None:
         ("behavior", Behavior.SPEAKING), ("expression", (Expression.JOY, 0.5)), ("beat", None), ("identify", None)
     ]  # fmt: skip
     assert [(m["type"], m["payload"]["of"]) for m in sent] == [("ack", "a"), ("ack", "b"), ("ack", "c"), ("ack", "d")]
+
+
+def test_an_acknowledgement_reaches_the_body_and_the_chime_and_a_tool_call_its_tools() -> None:
+    chimed: list[None] = []
+    called: list[wire.ToolCallIntent] = []
+    inbox, body, sent = dispatcher(chime=lambda: chimed.append(None), tool=called.append)
+    inbox.handle(raw("intent.acknowledge", {}, "a"))
+    inbox.handle(raw("intent.tool.call", {"call_id": "c-1", "name": "nod", "arguments": {}}, "b"))
+    assert ("acknowledge", None) in body.calls and chimed == [None]
+    assert called == [wire.ToolCallIntent("c-1", "nod", {})]
+    assert [m["payload"]["of"] for m in sent] == ["a", "b"], "acknowledged at once, the result comes later"
 
 
 def test_the_welcome_is_handed_back_without_an_ack() -> None:
@@ -88,7 +102,10 @@ def test_off_contract_messages_are_dropped() -> None:
 def test_the_default_body_ignores_everything() -> None:
     inbox = Dispatcher(Body(), lambda _m: None)
     intents = [("intent.behavior", {"behavior": "idle"}), ("intent.expression", {"expression": "sigh"}),
-               ("intent.beat", {}), ("intent.identify", {}), ("intent.text", {"text": "Bonjour."})]  # fmt: skip
+               ("intent.beat", {}), ("intent.identify", {}), ("intent.text", {"text": "Bonjour."}),
+               ("intent.acknowledge", {}),
+               ("intent.tool.call", {"call_id": "c", "name": "nod", "arguments": {}})]  # fmt: skip
     for kind, payload in intents:
         assert inbox.handle(raw(kind, payload)) is None
     Body().connected(True)
+    Body().engaged(frozenset())

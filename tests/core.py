@@ -2,8 +2,7 @@
 to in the link tests. Each accepted link is welcomed with what the device was allowed, and what it
 sends is kept; the test closes it as the core would. Media sessions the test opens on a link are
 answered by `Relay`, a WebRTC peer of aiortc as the core's relay would be. The household's wake word (`wake`) goes with
-the welcome, and its models are served by their digest (`models`), as the core does: the published server does not
-give them yet."""
+the welcome, and the gateway serves its models (`models`, by their digest) to a device with its token."""
 
 import asyncio
 import contextlib
@@ -18,7 +17,7 @@ from typing import Any
 
 import av
 from aiortc import MediaStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription
-from fastapi import Request, Response, WebSocket
+from fastapi import Request, WebSocket
 from nestor.adapters.channels.satellites.gateway import AudioOffers, Connection, SatelliteGateway
 from nestor.adapters.channels.satellites.server import DeviceServer
 from nestor.core import Capability
@@ -177,22 +176,16 @@ class Core:
         self.url = ""
         self.wake = wake  # `welcome.wake`: the household's word, and its model
         self.models: dict[str, bytes] = {}  # by their SHA-256
-        self.fetched: list[tuple[str, str | None]] = []  # each model asked for, and the authorization it came with
+        self.fetched: list[str] = []  # the digest of each model a device fetched with its token, the core checking it
 
     @contextlib.asynccontextmanager
     async def serving(self) -> AsyncGenerator["Core"]:
         port = _free_port()
         server_ = DeviceServer(
             host="127.0.0.1", port=port,
-            gateway=SatelliteGateway(self.service, on_link=self._linked, media=self.relay.offer, audio=self.voice),
+            gateway=SatelliteGateway(self.service, on_link=self._linked, media=self.relay.offer, audio=self.voice,
+                                     wake_model=self._wake_model),
         )  # fmt: skip
-
-        @server_.app.get("/satellites/{device_id}/wake-model/{sha256}")
-        async def wake_model(device_id: str, sha256: str, request: Request) -> Response:
-            self.fetched.append((sha256, request.headers.get("authorization")))
-            if sha256 not in self.models:
-                return Response(status_code=404)
-            return Response(self.models[sha256], media_type="application/octet-stream")
 
         @server_.app.middleware("http")
         async def count_offers(request: Request, call_next: Any) -> Any:
@@ -219,6 +212,10 @@ class Core:
         started = await self.service.start_addition(ServerMethod.PROVISIONING, capabilities=allowed)
         assert started.code is not None
         return pairing_uri(self.url, started.code)
+
+    async def _wake_model(self, sha256: str) -> bytes | None:
+        self.fetched.append(sha256)
+        return self.models.get(sha256)
 
     async def next_link(self, timeout_s: float = 10.0) -> Link:
         return await asyncio.wait_for(self.links.get(), timeout_s)

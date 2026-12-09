@@ -50,6 +50,16 @@ def test_every_piece_of_every_sentence_and_every_digit_has_a_clip(lang: str) -> 
 def test_the_clips_say_where_they_come_from_and_under_which_licence() -> None:
     text = VOICE.joinpath("LICENSE").read_text("utf-8")
     assert "Kokoro" in text and "CC BY 4.0" in text and "SIWIS" in text
+    assert "acknowledge.wav" in text and "CC0" in text
+
+
+def test_the_acknowledgement_is_a_short_chime_in_the_clips_format() -> None:
+    with VOICE.joinpath(INDEX["sounds"]["acknowledge"]).open("rb") as file, wave.open(file) as recorded:
+        assert (recorded.getnchannels(), recorded.getsampwidth(), recorded.getframerate()) == (1, 2, 16_000)
+        assert speech.sound("acknowledge", 16_000) == recorded.readframes(recorded.getnframes())
+    assert 0 < len(speech.sound("acknowledge", 16_000)) / 2 / 16_000 <= 0.3, "a chime, not a sentence"
+    with pytest.raises(ValueError, match="no recorded sound"):
+        speech.sound("core-unreachable-spoken", 16_000)
 
 
 def test_a_language_without_clips_is_said_in_english(monkeypatch: pytest.MonkeyPatch) -> None:

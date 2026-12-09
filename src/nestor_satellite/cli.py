@@ -36,10 +36,11 @@ from typing import Any
 from nestor_satellite.body import Body
 from nestor_satellite.client import CapabilityNotAllowed, Satellite
 from nestor_satellite.codes import InvalidEnrollment
+from nestor_satellite.engaged import Use
 from nestor_satellite.i18n import Messages
 from nestor_satellite.pairing import PairingFailed, TokenStore
 from nestor_satellite.protocol import Device, Manifest, ProtocolError
-from nestor_satellite.wake import WakeEngines, WakeSpec, Waking
+from nestor_satellite.wake import WakeEngines, WakeSpec
 from nestor_satellite.wire import TYPED_MAX
 
 logger = logging.getLogger("nestor_satellite")
@@ -186,9 +187,13 @@ class Shown(Body):
 
     def __init__(self, messages: Messages) -> None:
         self._messages = messages
+        self._listening = False
 
-    def waking(self, state: Waking) -> None:
-        print(self._messages("waking", state=state.value), file=sys.stderr, flush=True)
+    def engaged(self, uses: frozenset[Use]) -> None:
+        if (Use.VOICE in uses) != self._listening:
+            self._listening = Use.VOICE in uses
+            state = "awake" if self._listening else "asleep"
+            print(self._messages("waking", state=state), file=sys.stderr, flush=True)
 
 
 def _print(text: str, final: bool) -> None:

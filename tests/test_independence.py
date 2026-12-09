@@ -63,8 +63,8 @@ def test_a_satellite_in_writing_needs_no_webrtc_and_audio_or_a_camera_says_which
     ]
 
 
-def test_importing_the_sdk_loads_no_webrtc() -> None:
-    code = "import sys, nestor_satellite; print(sorted(m for m in ('aiortc', 'av') if m in sys.modules))"
+def test_importing_the_sdk_loads_no_webrtc_nor_the_schema_checker_of_tools() -> None:
+    code = "import sys, nestor_satellite; print(sorted(m for m in ('aiortc', 'av', 'jsonschema') if m in sys.modules))"
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert done.stdout.strip() == "[]"
 

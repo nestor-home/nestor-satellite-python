@@ -14,6 +14,7 @@ requires-python = ">=3.12"
 dependencies = [
     "fluent-runtime>=0.4.0",
     "httpx>=0.28.1",
+    "jsonschema>=4.26.0",
     "packaging>=24",
     "websockets>=15",
 ]
@@ -68,9 +69,8 @@ dev = [
     "pytest-xdist==3.8.0",
     "ruff==0.17.6",
     "ty==0.0.115",
-    "jsonschema>=4.26.0",
     # The server, for its black-box conformance suite and its schemas. Tests only: the SDK never imports it.
-    "nestor-home[voice,media]==0.20.1",
+    "nestor-home[voice,media]==0.21.0",
     "segno==1.6.6",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.2",

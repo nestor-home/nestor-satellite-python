@@ -27,9 +27,14 @@ PERSON_DETECTION = "vision.person_detection"
 VIDEO_CAPTURE = "video.capture"  # it films, only in a session a person opened (`intent.media.open`)
 MEDIA_INDICATOR = "media.indicator"  # it shows that a session is open (a light, a screen)
 SPEECH_ACTIVITY = "audio.speech_activity"
+TOOLS = "device.tools"  # it offers tools to the assistant, listed in the manifest (`tools`)
+ACKNOWLEDGE = "device.acknowledge"  # it shows a quick action succeeded without a word (`intent.acknowledge`)
+TOOLS_MAX = 20  # tools a device offers at most
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 _CAPABILITY = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+_TOOL = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
+DESCRIPTION_MAX = 500  # characters of a tool's description
 
 
 class ProtocolError(ValueError):
@@ -75,6 +80,36 @@ class WakeEngine(StrEnum):
     KEYWORDS = "keywords"  # open-vocabulary keyword spotting: any word, at once
     MODEL = "model"  # a model trained for that very word: fewer false wakes
     NONE = "none"  # nothing: it wakes by a person's action only
+
+
+class Risk(StrEnum):
+    """What a tool does: the core confirms a risky one as it does any other tool."""
+
+    READ = "read"  # it only observes
+    WRITE = "write"  # it changes something
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A tool as the manifest declares it: its `name` (the model sees `device_<name>`), what it does for the model
+    (`description`, in English), the JSON Schema object of the `arguments` the model fills, and its `risk`."""
+
+    name: str
+    description: str
+    parameters: Mapping[str, Any]
+    risk: Risk
+
+    def __post_init__(self) -> None:
+        if not _TOOL.match(self.name):
+            raise ProtocolError(f"a tool name is a-z, 0-9 and _, from a letter, 48 characters at most: {self.name!r}")
+        if not 0 < len(self.description) <= DESCRIPTION_MAX:
+            raise ProtocolError(f"a tool's description holds 1 to {DESCRIPTION_MAX} characters")
+        if self.parameters.get("type") != "object":
+            raise ProtocolError("a tool's parameters are a JSON Schema of type object")
+
+    def to_json(self) -> dict[str, Any]:
+        return {"name": self.name, "description": self.description, "parameters": dict(self.parameters),
+                "risk": self.risk.value}  # fmt: skip
 
 
 class PairingMethod(StrEnum):
@@ -139,15 +174,20 @@ class Capability:
 @dataclass(frozen=True, slots=True)
 class Manifest:
     """What the device says about itself. A `Satellite` sets `pairing_methods`, and the text, audio and
-    update capabilities, from what it was given: a driver declares the others only. `software` is this
+    update capabilities, and the tools, from what it was given: a driver declares the others only. `software` is this
     SDK unless the driver names its own package (`Software.of("nestor-reachy")`)."""
 
     device: Device
     capabilities: tuple[Capability, ...] = ()
     pairing_methods: tuple[PairingMethod, ...] = (PairingMethod.PROVISIONING,)
     software: Software = field(default_factory=lambda: Software.of(DISTRIBUTION))
+    tools: tuple[ToolSpec, ...] = ()  # with `device.tools` only
 
     def __post_init__(self) -> None:
+        if len(self.tools) > TOOLS_MAX or len({t.name for t in self.tools}) != len(self.tools):
+            raise ProtocolError(f"a manifest lists at most {TOOLS_MAX} tools, each name once")
+        if self.tools and TOOLS not in self.names:
+            raise ProtocolError(f"tools are declared with the {TOOLS} capability")
         if len({c.name for c in self.capabilities}) != len(self.capabilities):
             raise ProtocolError("a capability is declared twice")
         if not self.pairing_methods or len(set(self.pairing_methods)) != len(self.pairing_methods):
@@ -169,4 +209,4 @@ class Manifest:
             "software": {"name": self.software.name, "version": self.software.version},
             "capabilities": [{"name": c.name, **c.params} for c in self.capabilities],
             "pairing_methods": [m.value for m in self.pairing_methods],
-        }
+        } | ({"tools": [t.to_json() for t in self.tools]} if self.tools else {})

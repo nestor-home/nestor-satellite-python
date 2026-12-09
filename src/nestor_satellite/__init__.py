@@ -1,7 +1,8 @@
 """Write a Nestor satellite in Python: pair with the core, hold its link, talk in writing, aloud
 (WebRTC audio, the `voice` extra) or both, carry out its intents, report observations, film and take
 calls in the sessions a person opens (the `video` extra), wake on the household's word or a manual action before
-sending its microphone (the `wake` extra for the word) and update itself when a person asks,
+sending its microphone (the `wake` extra for the word), offer its own tools to the assistant (and a volume on any
+speaker), show what occupies it and update itself when a person asks,
 following the `nestor.satellite/1` protocol."""
 
 from nestor_satellite.audio import AudioSink, AudioSource, RecordingSink, SilenceSource
@@ -19,6 +20,7 @@ from nestor_satellite.camera import (
 from nestor_satellite.client import CapabilityNotAllowed, Satellite
 from nestor_satellite.codes import Enrollment, InvalidEnrollment, normalize_enrollment_code, parse_pairing_uri
 from nestor_satellite.dispatch import TextDisplay
+from nestor_satellite.engaged import Use
 from nestor_satellite.pairing import (
     PAIRING_CODE,
     PAIRING_URI,
@@ -29,6 +31,7 @@ from nestor_satellite.pairing import (
     Voice,
 )
 from nestor_satellite.protocol import (
+    ACKNOWLEDGE,
     AUDIO_CAPTURE,
     AUDIO_PLAYBACK,
     EXPRESSION,
@@ -40,6 +43,7 @@ from nestor_satellite.protocol import (
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    TOOLS,
     UPDATE,
     VIDEO_CAPTURE,
     Behavior,
@@ -49,16 +53,21 @@ from nestor_satellite.protocol import (
     Manifest,
     PairingMethod,
     ProtocolError,
+    Risk,
     Software,
+    ToolSpec,
     UpdateState,
     WakeBy,
     WakeEngine,
 )
 from nestor_satellite.pypi import PypiUpdater, UpdateFailed
+from nestor_satellite.tools import TOOL_TIMEOUT_S, Tool, Tools
 from nestor_satellite.update import Updater
-from nestor_satellite.wake import Detection, ModelFile, VoiceActivity, WakeEngines, WakeSpec, WakeWord, Waking
+from nestor_satellite.volume import Volume
+from nestor_satellite.wake import Detection, ModelFile, VoiceActivity, WakeEngines, WakeSpec, WakeWord
 
 __all__ = [
+    "ACKNOWLEDGE",
     "AUDIO_CAPTURE",
     "AUDIO_PLAYBACK",
     "EXPRESSION",
@@ -72,6 +81,8 @@ __all__ = [
     "SPEECH_ACTIVITY",
     "TEXT_DISPLAY",
     "TEXT_INPUT",
+    "TOOLS",
+    "TOOL_TIMEOUT_S",
     "UPDATE",
     "VIDEO_CAPTURE",
     "AudioSink",
@@ -101,22 +112,27 @@ __all__ = [
     "ProtocolError",
     "PypiUpdater",
     "RecordingSink",
+    "Risk",
     "Satellite",
     "SilenceSource",
     "Software",
     "TextDisplay",
     "TokenStore",
+    "Tool",
+    "ToolSpec",
+    "Tools",
     "UpdateFailed",
     "UpdateState",
     "Updater",
+    "Use",
     "Voice",
     "VoiceActivity",
+    "Volume",
     "WakeBy",
     "WakeEngine",
     "WakeEngines",
     "WakeSpec",
     "WakeWord",
-    "Waking",
     "normalize_enrollment_code",
     "parse_pairing_uri",
     "read_qr",
