@@ -189,6 +189,17 @@ def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers
         wire.parse(data)
 
 
+def test_a_turn_server_without_credentials_is_refused() -> None:
+    """A relay without credentials does not exist (libwebrtc would refuse the whole configuration); a STUN server
+    has none."""
+    for urls in (["turn:t"], ["stun:t", "turns:t?transport=tcp"]):
+        with pytest.raises(ProtocolError):
+            wire.parse({"type": "intent.ice", "id": "m-1", "payload": {"servers": [{"urls": urls}]}})
+    assert wire.parse({"type": "intent.ice", "id": "m-1", "payload": {"servers": [STUN]}}).message == wire.IceIntent(
+        (wire.IceServer(tuple(STUN["urls"])),)
+    )
+
+
 @pytest.mark.parametrize(
     ("sent", "expected"),
     [

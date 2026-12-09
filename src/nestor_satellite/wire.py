@@ -401,6 +401,8 @@ def _ice_server(value: Any) -> IceServer:
     given = {"username", "credential"} & value.keys()  # both or neither, absent and never null
     if given and not (len(given) == 2 and _ice_text(value["username"]) and _ice_text(value["credential"])):
         raise ValueError("expected a username and a credential together, or neither")
+    if not given and any(url.startswith(("turn:", "turns:")) for url in urls):
+        raise ValueError("expected a username and a credential with a TURN server")
     return IceServer(tuple(urls), value.get("username"), value.get("credential"))
 
 
