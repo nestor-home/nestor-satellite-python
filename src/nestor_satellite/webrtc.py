@@ -10,7 +10,8 @@ microphone while it plays what the core sends. It only ever connects out: it lis
 
 How each connection reaches the core (R1): with exactly the ICE servers the core gave last (`welcome.ice`, then each
 `intent.ice`), none other; without any, directly. A connection keeps the servers it started with. aiortc uses only the
-first STUN and the first TURN server among them (a TURN over UDP or TCP, or TLS over TCP; no STUN over TLS).
+first STUN and the first TURN server among them (a TURN over UDP or TCP, or TLS over TCP; no STUN over TLS), and
+reads no IPv6 address: such an address is left aside.
 """
 
 import asyncio
@@ -21,6 +22,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
+from aiortc.rtcicetransport import parse_stun_turn_uri
 from av import AudioFrame
 
 from nestor_satellite.audio import AudioSink, AudioSource, SilenceSource
@@ -144,13 +146,30 @@ class WebRtcMedia:
                 await speaking.close()
 
 
+def _servers(ice: Sequence[IceServer]) -> list[RTCIceServer]:
+    """The core's servers as aiortc takes them (none: not aiortc's defaults). An address aiortc cannot read (an IPv6
+    host) is left aside: aiortc would refuse the whole connection for it."""
+    servers = []
+    for server in ice:
+        if urls := [url for url in server.urls if _readable(url)]:
+            servers.append(RTCIceServer(urls, server.username, server.credential))
+    return servers
+
+
+def _readable(url: str) -> bool:
+    try:
+        parse_stun_turn_uri(url)
+    except ValueError:
+        return False
+    return True
+
+
 class _Peer:
     """One peer connection the device offers to the core: `carry` holds it until it fails or closes, `close` ends it
     and what plays its incoming tracks."""
 
     def __init__(self, ice: Sequence[IceServer], player: Callable[[MediaStreamTrack], Awaitable[None] | None]) -> None:
-        servers = [RTCIceServer(list(s.urls), s.username, s.credential) for s in ice]  # none: not aiortc's defaults
-        self.connection = RTCPeerConnection(RTCConfiguration(iceServers=servers))
+        self.connection = RTCPeerConnection(RTCConfiguration(iceServers=_servers(ice)))
         self._ended = asyncio.Event()
         self._connected = False
         self._players: set[asyncio.Future[None]] = set()

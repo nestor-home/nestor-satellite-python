@@ -460,11 +460,12 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
 async def test_each_new_connection_reaches_the_core_through_the_servers_it_gave_last_with_their_credentials(
     tmp_path: Path,
 ) -> None:
-    """R1: the voice through the welcome's servers; renewed by `intent.ice`, the voice keeps its connection and a call
-    opened after goes through the new ones."""
+    """R1: the voice through the welcome's servers, even with an address aiortc cannot read among them; renewed by
+    `intent.ice`, the voice keeps its connection and a call opened after goes through the new ones."""
     async with Turn({"1:enceinte": "first", "2:enceinte": "second"}).serving() as turn:
         relay = f"turn:127.0.0.1:{turn.port}?transport=udp"
-        given = [{"urls": [relay], "username": "1:enceinte", "credential": "first"}]
+        unread = "turn:[::1]:3478"  # an address aiortc cannot read (IPv6) is left aside, not the servers with it
+        given = [{"urls": [unread, relay], "username": "1:enceinte", "credential": "first"}]
         async with Core(voice=True, ice=given).serving() as core:
             assert core.voice is not None
             uri = await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK])
