@@ -466,6 +466,11 @@ class Satellite:
                 self._words.given(setting, http, f"/satellites/{self.manifest.device.id}/wake-model", token,
                                   lambda message: self._offer(AUDIO_CAPTURE, message))  # fmt: skip
 
+        def ice(servers: tuple[wire.IceServer, ...]) -> None:
+            """The core's servers (`welcome.ice`, then each `intent.ice`): for the next connections; those established
+            keep theirs (R1)."""
+            self._ice = servers
+
         calls = (
             ToolCalls(self._tools, outbox.put_nowait, engagement=self._engagement, messages=self.messages)
             if self._tools
@@ -482,7 +487,7 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, ice=self._renew_ice, tool=tool, chime=self._chime)  # fmt: skip
+                                wake_word=wake_word, ice=ice, tool=tool, chime=self._chime)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
@@ -497,7 +502,8 @@ class Satellite:
                         if (welcome := dispatcher.handle(raw)) is None or welcomed:
                             continue
                         waiting.reschedule(None)
-                        welcomed, self.welcome, self._outbox, self._ice = True, welcome, outbox, welcome.ice
+                        welcomed, self.welcome, self._outbox = True, welcome, outbox
+                        ice(welcome.ice)
                         if self._gate is not None:
                             self._gate.linked()
                         if welcome.wake is not None:
@@ -600,10 +606,6 @@ class Satellite:
             if failure is not None:
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))
             await asyncio.sleep(delay)
-
-    def _renew_ice(self, servers: tuple[wire.IceServer, ...]) -> None:
-        """The core's new servers (`intent.ice`): for the next connections; those established keep theirs (R1)."""
-        self._ice = servers
 
     def _unreachable(self) -> None:
         """Woken with no audio to the core: linked to a core that does not take this microphone, it only logs it;

@@ -395,10 +395,8 @@ def _ice_server(value: Any) -> IceServer:
         raise ValueError(f"expected 1 to {ICE_URLS_MAX} addresses of an ICE server")
     if not all(isinstance(url, str) and url.startswith(_ICE_SCHEMES) for url in urls):
         raise ValueError("expected stun:, stuns:, turn: or turns: addresses")
-    if (username is None) != (credential is None):
-        raise ValueError("expected a username and a credential together, or neither")
-    if username is not None and not (isinstance(username, str) and isinstance(credential, str)):
-        raise ValueError("expected a username and a credential, strings")
+    if (username, credential) != (None, None) and not (isinstance(username, str) and isinstance(credential, str)):
+        raise ValueError("expected a username and a credential, strings, together or neither")
     return IceServer(tuple(urls), username, credential)
 
 

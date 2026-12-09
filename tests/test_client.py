@@ -476,12 +476,11 @@ async def test_each_new_connection_reaches_the_core_through_the_servers_it_gave_
                 renewed = [{"urls": [relay], "username": "2:enceinte", "credential": "second"}]
                 await link.send_raw("intent.ice", {"servers": renewed}, "ice-1")
                 assert (await link.next_of("ack"))["payload"] == {"of": "ice-1"}
-                await asyncio.sleep(0.3)
-                assert core.audio_offers == 1, "the voice's connection is not offered again"
                 core.relay.opened.add("call-1")
                 await link.send(server.MediaOpenIntent(session="call-1", video=False, audio=True, max_s=60))
                 await core.relay.next()
                 assert turn.authenticated == ["1:enceinte", "2:enceinte"], "the call, through the new servers"
+                assert core.audio_offers == 1, "the voice's connection is not offered again"
 
 
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
