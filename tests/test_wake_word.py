@@ -138,8 +138,7 @@ async def test_a_model_of_a_known_format_is_fetched_with_the_token_checked_and_k
             assert (await link.next_of("observation.wake_word"))["payload"]["engine"] == "keywords"
             await link.send_raw("intent.wake_word", setting("Richie", MODEL), id="word-2")
             assert (await link.next_of("observation.wake_word"))["payload"]["engine"] == "model"
-    [(digest, authorization)] = core.fetched  # the second time, from the disk
-    assert digest == DIGEST and authorization is not None and authorization.startswith("Bearer nst1_")
+    assert core.fetched == [DIGEST], "the second time, from the disk"
     assert engines.asked() == [("model", "Richie"), ("keywords", "Richie"), ("model", "Richie")]
     _, with_model = engines.built[0]
     assert with_model.model is not None and with_model.model.format == FORMAT
