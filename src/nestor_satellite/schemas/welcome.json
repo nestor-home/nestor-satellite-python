@@ -126,13 +126,26 @@
               "urls"
             ],
             "additionalProperties": false,
-            "dependentRequired": {
-              "username": [
+            "if": {
+              "properties": {
+                "urls": {
+                  "contains": {
+                    "pattern": "^turns?:"
+                  }
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "username",
                 "credential"
-              ],
-              "credential": [
-                "username"
               ]
+            },
+            "else": {
+              "properties": {
+                "username": false,
+                "credential": false
+              }
             }
           },
           "minItems": 0,

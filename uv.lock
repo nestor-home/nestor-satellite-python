@@ -1253,7 +1253,7 @@ wheels = [
 
 [[package]]
 name = "nestor-home"
-version = "0.21.0"
+version = "0.22.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aioimaplib" },
@@ -1273,9 +1273,9 @@ dependencies = [
     { name = "uvicorn" },
     { name = "websockets" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/03/d7/050e5af91935811cf902adcf54beaa8136215145af3d13351f46ac90e787/nestor_home-0.21.0.tar.gz", hash = "sha256:0f28472b010dfca248007bd6416db7b937d3fd5406ba32fe45857c701f17a328", size = 2246269, upload-time = "2026-12-09T11:37:19.037Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/3d/d0/7c67da68e5fab9b9be2da6f4f0062a9923178a8e2884c2980eab31ce6c2c/nestor_home-0.22.0.tar.gz", hash = "sha256:ec5b511ee951ada54376369c3e9fb0fb5399f7f5d720c194bd995d7a51634a2c", size = 2262157, upload-time = "2026-12-09T15:56:20.13Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/f7/d6/8b440f49a7b46e9763d320e16f685c1735362f2e95d4f5da6e29fcc7fc87/nestor_home-0.21.0-py3-none-any.whl", hash = "sha256:9b3363cc36cc4590c71f87214c7ed3ee05023854b9763e1ca064f96ac25e91c8", size = 2626044, upload-time = "2026-12-09T11:37:17.319Z" },
+    { url = "https://files.pythonhosted.org/packages/b9/36/d6337e9d04da88b0f7bcf1e707bb0e417210e504dd916e6bf47048bf620e/nestor_home-0.22.0-py3-none-any.whl", hash = "sha256:00ccfa9d49eb0e33c6837c42a7f16e4319ebb0104533c4d6f7945acaab5e3156", size = 2642215, upload-time = "2026-12-09T15:56:18.573Z" },
 ]
 
 [package.optional-dependencies]
@@ -1360,7 +1360,7 @@ provides-extras = ["voice", "video", "opencv", "wake", "sounddevice", "qr"]
 [package.metadata.requires-dev]
 dev = [
     { name = "lefthook", specifier = "==2.3.2" },
-    { name = "nestor-home", extras = ["voice", "media"], specifier = "==0.21.0" },
+    { name = "nestor-home", extras = ["voice", "media"], specifier = "==0.22.0" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-asyncio", specifier = "==1.5.0" },
     { name = "pytest-cov", specifier = "==7.1.0" },
