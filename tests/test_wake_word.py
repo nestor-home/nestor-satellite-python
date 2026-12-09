@@ -201,12 +201,19 @@ async def test_a_word_it_cannot_listen_for_is_said_so(tmp_path: Path) -> None:
     assert (report["engine"], "cannot spell" in report["error"]) == ("none", True)
 
 
-async def test_without_engines_it_says_it_listens_for_no_word(tmp_path: Path) -> None:
-    async with Core(voice=True, wake=setting("Richie", MODEL)).serving() as core:
+@pytest.mark.parametrize(
+    ("model", "error"),
+    [(None, {}), (MODEL, {"error": f"this device has no engine for {FORMAT} models"})],
+    ids=["no model", "a model it cannot read"],
+)
+async def test_without_engines_it_says_it_listens_for_no_word_and_names_a_model_it_cannot_read(
+    tmp_path: Path, model: bytes | None, error: dict[str, str]
+) -> None:
+    async with Core(voice=True, wake=setting("Richie", model)).serving() as core:
         uri = await core.enrollment()
         async with running(device(core, tmp_path, uri, None)):
             report = (await (await core.next_link()).next_of("observation.wake_word"))["payload"]
-    assert report == {"word": "Richie", "engine": "none"}
+    assert report == {"word": "Richie", "engine": "none", **error}
     assert core.fetched == [], "nothing to load a model into"
 
 
