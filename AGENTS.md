@@ -44,7 +44,7 @@ src/nestor_satellite/
 ├── resampling.py Resampler (PyAV): 16-bit mono PCM to another rate, one per stream; for the speaker, the clips
 │                 and the detectors (the microphone resampled once for both)
 ├── detectors.py  Keywords and KeywordWakeWord (sherpa-onnx keyword spotting, `tuning` of the sensitivity shared with
-│                 the other SDKs), SileroVad (Silero VAD, shipped in silero/): the `wake` extra, one thread each
+│                 the other SDKs), SileroVad (Silero VAD on ONNX Runtime, model in silero/): the `wake` extra, one thread each
 ├── devices.py    Microphone / Speaker through PortAudio (optional `sounddevice` extra)
 └── cli.py        nestor-satellite run; for drivers' own commands: add_audio_arguments, audio_options, serve, follow_stdin
 scripts/          voice.py records voice/ (Kokoro), voice_bench.py measures it (Whisper)
