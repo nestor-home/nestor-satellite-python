@@ -6,7 +6,7 @@ A model is fetched only for a format the device has an engine for (`WakeEngines.
 (`GET /satellites/{id}/wake-model/{sha256}`, with the device's token), checked against its size and SHA-256 and kept on
 disk by its digest; a file that does not match is never kept nor used. When the format has no engine here, or the model
 cannot be fetched, checked or loaded, the device spots the same word and variants by keywords and says why. Without
-engines (no `wake` extra), it listens for no word and says so (`engine: none`).
+engines (no `wake` extra), it listens for no word and says so (`engine: none`), naming a model it cannot read.
 
 Before the core gives a word (not yet paired, or a core that does not give one), the device listens for its own:
 `--wake-word`. Once the core gives one, the core's wins.
@@ -98,24 +98,23 @@ class WakeWords:
         current = self.listening
         if current.asked == asked and current.error is None and current.engine is not WakeEngine.NONE:
             return current, None  # already listening for it as asked: nothing to build
-        if self.engines is None:
-            return Listening(asked, WakeEngine.NONE), None
-        error = None
+        engines, error = self.engines, None
+        engine = engines.models.get(offered.model.format) if engines is not None and offered is not None else None
+        if offered is not None and engine is None:
+            error = f"this device has no engine for {offered.model.format} models"  # said, even listening for none
+        if engines is None:
+            return Listening(asked, WakeEngine.NONE, error), None
         if offered is not None:
-            model_format = offered.model.format
-            engine = self.engines.models.get(model_format)
-            if engine is None:
-                error = f"this device has no engine for {model_format} models"
-            else:
+            if engine is not None:
                 try:
                     path = await self._fetch(offered)
-                    with_model = replace(spec, model=ModelFile(model_format, path))
+                    with_model = replace(spec, model=ModelFile(offered.model.format, path))
                     return Listening(asked, WakeEngine.MODEL), await asyncio.to_thread(engine, with_model)
                 except Exception as failure:
                     error = str(failure) or type(failure).__name__
             logger.warning("%s", self._messages("wake-model-failed", error=error))
         try:
-            built = await asyncio.to_thread(self.engines.keywords, spec)
+            built = await asyncio.to_thread(engines.keywords, spec)
         except Exception as failure:
             why = str(failure) or type(failure).__name__
             logger.warning("%s", self._messages("wake-word-failed", word=spec.word, error=why))
