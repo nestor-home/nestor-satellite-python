@@ -51,6 +51,8 @@ waking = { $state ->
     [awake] J'écoute.
    *[asleep] Endormi.
 }
+tool-failed = L'outil { $name } a échoué : { $error }
+volume-not-kept = Le volume n'a pas pu être gardé pour le prochain démarrage ({ $error }).
 core-unreachable = Réveillé, mais Nestor est injoignable : retour au sommeil.
 wake-not-allowed = Réveillé, mais Nestor ne prend pas le micro de cet appareil : retour au sommeil.
 wake-in-call = Pas réveillé : un appel a le micro.

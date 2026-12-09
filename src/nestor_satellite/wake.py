@@ -54,7 +54,7 @@ VOICED_PEAK = 256  # a frame of the core's voice louder than this (of 32767) is 
 
 
 class Waking(StrEnum):
-    """Where the microphone stands, for the body to show it."""
+    """Where the microphone stands: the satellite tells the body it is engaged by the voice while awake."""
 
     ASLEEP = "asleep"  # only silence goes out; it listens for its word on the device
     AWAKE = "awake"  # the microphone goes to the core

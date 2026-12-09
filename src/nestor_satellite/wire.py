@@ -1,9 +1,10 @@
 """Messages on the link, one WebSocket text frame each: a JSON envelope `{"type", "id", "at", "payload"}`.
 
 The satellite sends `hello` first (its manifest and token), then `ack`s, observations (`observation.wake`,
-`observation.wake.cancelled` and `observation.wake_word` included), typed text, `update.status` and `media.snapshot`;
-the core sends `welcome` (with the household's wake word) and `intent.*` (`intent.media.*`, `intent.listen`,
-`intent.sleep` and `intent.wake_word` included). A message type this SDK does not know is ignored, so a newer core
+`observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result` included), typed text,
+`update.status` and `media.snapshot`; the core sends `welcome` (with the household's wake word) and `intent.*`
+(`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call` and `intent.acknowledge`
+included). A message type this SDK does not know is ignored, so a newer core
 does not break an older driver; a known type with an invalid payload is a `ProtocolError`.
 """
 
@@ -25,6 +26,9 @@ SNAPSHOT_MAX = 4_000_000  # characters of a still picture in base64 (`media.snap
 NOTES_MAX = 512  # characters of the address of an update's notes
 WAKE_ERROR_MAX = 500  # characters of why the household's wake word model could not be used
 VARIANTS_MAX = 10  # other spellings of the household's wake word
+CALL_ID_MAX = 64  # characters of a tool call's id
+OUTPUT_MAX = 8000  # characters of what a tool gives the model
+TOOL_ERROR_MAX = 500  # characters of why a tool failed
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _FORMAT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -77,6 +81,20 @@ def wake_word(word: str, engine: WakeEngine, error: str | None = None) -> dict[s
         error = error.strip()[:WAKE_ERROR_MAX] or None
     payload = {"word": word, "engine": engine.value} | ({"error": error} if error is not None else {})
     return envelope("observation.wake_word", payload)
+
+
+def tool_result(call_id: str, *, output: str | None = None, error: str | None = None) -> dict[str, Any]:
+    """What the tool call `call_id` gave: its `output` for the model, cut to `OUTPUT_MAX` characters, or why it failed
+    (`error`, in English, cut to `TOOL_ERROR_MAX`). Exactly one of them."""
+    if not 0 < len(call_id) <= CALL_ID_MAX:
+        raise ProtocolError(f"a tool call's id holds 1 to {CALL_ID_MAX} characters")
+    if (output is None) == (error is None):
+        raise ProtocolError("a tool result holds its output or its error, one of them")
+    if error is not None:
+        payload = {"call_id": call_id, "error": error.strip()[:TOOL_ERROR_MAX] or "the tool failed"}
+    else:
+        payload = {"call_id": call_id, "output": (output or "")[:OUTPUT_MAX]}
+    return envelope("observation.tool.result", payload)
 
 
 def notes_link(url: object) -> bool:
@@ -172,7 +190,8 @@ class ListenIntent:
 
 @dataclass(frozen=True, slots=True)
 class SleepIntent:
-    """Back to sleep (W4), whatever the reason the core gives: the device has nothing to do with it."""
+    """Back to sleep (W4), whatever the reason the core gives (`ended`, `no_speech`): the device has nothing to do with
+    it."""
 
 
 type WakeIntent = ListenIntent | SleepIntent
@@ -211,6 +230,20 @@ class SnapshotIntent:
     """Take a still picture now and send it (`media.snapshot`, of this intent's id)."""
 
 
+@dataclass(frozen=True, slots=True)
+class ToolCallIntent:
+    """Run the tool `name` with the `arguments` the model gave; answer with `observation.tool.result` of `call_id`."""
+
+    call_id: str
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class AcknowledgeIntent:
+    """A quick action a person asked succeeded: show it briefly (a nod, a chime), without a word."""
+
+
 type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent
 type Intent = (
     BehaviorIntent
@@ -222,6 +255,8 @@ type Intent = (
     | MediaIntent
     | WakeIntent
     | WakeWordIntent
+    | ToolCallIntent
+    | AcknowledgeIntent
 )
 
 
@@ -282,6 +317,15 @@ def parse(data: Any) -> Received:
                 message = SleepIntent()
             case "intent.wake_word":
                 message = WakeWordIntent(_wake(payload))
+            case "intent.tool.call":
+                call_id, name, arguments = payload["call_id"], payload["name"], payload["arguments"]
+                if not isinstance(call_id, str) or not 0 < len(call_id) <= CALL_ID_MAX:
+                    raise ValueError(f"expected a call id of 1 to {CALL_ID_MAX} characters")
+                if not isinstance(name, str) or not isinstance(arguments, dict):
+                    raise ValueError("expected a tool's name and its arguments, an object")
+                message = ToolCallIntent(call_id, name, arguments)
+            case "intent.acknowledge":
+                message = AcknowledgeIntent()
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

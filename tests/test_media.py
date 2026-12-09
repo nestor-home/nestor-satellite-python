@@ -29,6 +29,7 @@ from nestor_satellite import (
     AUDIO_PLAYBACK,
     MEDIA_INDICATOR,
     VIDEO_CAPTURE,
+    Body,
     Device,
     Manifest,
     PatternCamera,
@@ -36,6 +37,7 @@ from nestor_satellite import (
     Satellite,
     SilenceSource,
     TokenStore,
+    Use,
 )
 
 from .core import Core, Tone, _free_port
@@ -68,6 +70,14 @@ def device(core: Core, tmp_path: Path, uri: str | None, **options: Any) -> Satel
 
 def opening(session: str, *, video: bool, audio: bool, max_s: int = 60) -> server.MediaOpenIntent:
     return server.MediaOpenIntent(session=session, video=video, audio=audio, max_s=max_s)
+
+
+class Engaged(Body):
+    def __init__(self) -> None:
+        self.sets: list[frozenset[Use]] = []
+
+    def engaged(self, uses: frozenset[Use]) -> None:
+        self.sets.append(uses)
 
 
 async def until(condition: Any, timeout_s: float = 10.0) -> None:
@@ -166,8 +176,9 @@ async def test_a_session_ends_when_told_when_its_time_is_up_and_when_the_link_cl
 
 async def test_the_device_shows_it_films_before_it_sends_anything_and_until_it_stops(tmp_path: Path) -> None:
     shown: list[tuple[bool, int]] = []  # each change, with the offers made by then
+    body = Engaged()
     async with Core().serving() as core:
-        satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Lens(),
+        satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Lens(), body=body,
                            on_media=lambda active: shown.append((active, len(core.relay.offers))))  # fmt: skip
         async with running(satellite):
             link = await core.next_link()
@@ -180,12 +191,28 @@ async def test_the_device_shows_it_films_before_it_sends_anything_and_until_it_s
             await link.next_of("media.snapshot")
             await until(lambda: len(shown) == 4)
     assert shown == [(True, 0), (False, 1), (True, 1), (False, 1)], "on before the offer, off once ended, a picture too"
+    assert body.sets == [{Use.LIVE}, set(), {Use.SNAPSHOT}, set()], "the body shows it is busy meanwhile"
+
+
+async def test_a_call_with_video_tells_the_body_both_uses_at_once(tmp_path: Path) -> None:
+    body = Engaged()
+    async with Core().serving() as core:
+        satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Lens(), source=SilenceSource(),
+                           sink=RecordingSink(), body=body)  # fmt: skip
+        async with running(satellite):
+            link = await core.next_link()
+            core.relay.opened.add("call")
+            await link.send(opening("call", video=True, audio=True))
+            await (await core.relay.next()).frames("audio", 1)
+            await link.send(server.MediaCloseIntent(session="call"))
+            await until(lambda: not satellite.engaged)
+    assert body.sets == [{Use.CALL, Use.LIVE}, set()], "one change each way, never half a call"
 
 
 async def test_the_voice_with_the_assistant_steps_aside_during_a_call_and_comes_back_after(tmp_path: Path) -> None:
-    sink = RecordingSink()
+    sink, body = RecordingSink(), Engaged()
     async with Core().serving() as core:
-        satellite = device(core, tmp_path, await core.enrollment(CALL), source=SilenceSource(), sink=sink)
+        satellite = device(core, tmp_path, await core.enrollment(CALL), source=SilenceSource(), sink=sink, body=body)
         async with running(satellite):
             link = await core.next_link()
             await until(lambda: core.audio_offers >= 2)  # this core has no voice: the device keeps offering
@@ -197,9 +224,11 @@ async def test_the_voice_with_the_assistant_steps_aside_during_a_call_and_comes_
             await until(lambda: max(sink.played, default=0) > 0)  # the person's voice is played in the room
             await asyncio.sleep(1.0)
             assert core.audio_offers == during, "no voice with the assistant while the call lasts"
+            assert satellite.engaged == {Use.CALL}
             await link.send(server.MediaCloseIntent(session="call"))
             await call.ended()
             await until(lambda: core.audio_offers > during)
+    assert body.sets == [{Use.CALL}, set()]
 
 
 async def test_a_call_hung_up_can_be_followed_at_once_by_another(tmp_path: Path) -> None:

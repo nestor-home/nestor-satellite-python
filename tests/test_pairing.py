@@ -549,6 +549,24 @@ def test_refused_codes_are_kept_as_hashes_and_outlive_the_token(tmp_path: Path) 
     assert stat.S_IMODE(store.path.stat().st_mode) == 0o600
 
 
+def test_the_volume_is_kept_with_the_token_and_outlives_it(tmp_path: Path) -> None:
+    store = TokenStore(tmp_path / "state.json")
+    store.save(CORE, "enceinte-salon", "nst1_secret")
+    assert store.volume(CORE, "enceinte-salon") == 100
+    assert "volume" not in json.loads(store.path.read_text()), "the default is not written: the same file in every SDK"
+    store.keep_volume(CORE, "enceinte-salon", 40)
+    store.refuse(CORE, "enceinte-salon", "K7QF2M9X", "expired")
+    store.forget()
+    assert json.loads(store.path.read_text())["volume"] == 40
+    store.save(CORE, "enceinte-salon", "nst1_again")
+    assert store.volume(CORE, "enceinte-salon") == 40, "paired again, the same volume"
+    assert store.volume(CORE, "reachy-salon") == 100, "another device's state"
+    alone = TokenStore(tmp_path / "alone.json")
+    alone.keep_volume(CORE, "enceinte-salon", 40)
+    alone.forget()
+    assert alone.volume(CORE, "enceinte-salon") == 40, "the file stays for a volume alone"
+
+
 async def test_a_restarted_device_never_sends_a_refused_code_again(
     core: Core, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

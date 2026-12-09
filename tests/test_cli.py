@@ -9,6 +9,7 @@ import av
 import pytest
 
 from nestor_satellite import (
+    ACKNOWLEDGE,
     AUDIO_CAPTURE,
     AUDIO_PLAYBACK,
     PAIRING_CODE,
@@ -16,6 +17,7 @@ from nestor_satellite import (
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    TOOLS,
     CapabilityNotAllowed,
     Device,
     Manifest,
@@ -24,8 +26,8 @@ from nestor_satellite import (
     Satellite,
     SilenceSource,
     TokenStore,
+    Use,
     WakeSpec,
-    Waking,
     cli,
     pypi,
     wire,
@@ -66,7 +68,8 @@ def test_the_command_runs_a_microphone_and_speaker_satellite_in_its_room(tmp_pat
     satellite = cli.build(args)  # fmt: skip
     assert satellite.core == "http://nestor.local:8471"
     assert satellite.manifest.device.room == "cuisine"
-    assert satellite.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "the wake extra: people heard"
+    heard = {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, ACKNOWLEDGE, TOOLS}
+    assert satellite.manifest.names == heard, "the wake extra: people heard"
     assert satellite.hears_words, "the household's word, once Nestor gives it"
     assert satellite.tokens.path == tmp_path / "t.json"
     assert satellite.manifest.pairing_methods == (PairingMethod.SPEECH, PairingMethod.PROVISIONING), "it says its code"
@@ -133,7 +136,7 @@ def test_a_satellite_that_cannot_be_paired_exits_with_an_error(monkeypatch: pyte
 
 @pytest.mark.parametrize(
     ("flags", "names"),
-    [(["--text"], {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, TEXT_INPUT, TEXT_DISPLAY}),
+    [(["--text"], {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, TEXT_INPUT, TEXT_DISPLAY, ACKNOWLEDGE, TOOLS}),
      (["--text", "--no-voice"], {TEXT_INPUT, TEXT_DISPLAY}),
      (["--no-voice"], set())],
     ids=["voice and text", "text only", "neither"],
@@ -299,14 +302,14 @@ def test_a_wake_word_without_the_wake_extra_says_which_extra_it_needs(monkeypatc
         with pytest.raises(RuntimeError, match=r"nestor-satellite\[wake\]"):
             cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon", *flags]))
     plain = cli.build(cli.parse(["run", "--core", "http://n:8471", "--room", "salon"]))
-    assert (plain.hears_words, plain.manifest.names) == (False, {AUDIO_CAPTURE, AUDIO_PLAYBACK})
+    assert (plain.hears_words, plain.manifest.names) == (False, {AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE, TOOLS})
 
 
 def test_the_command_shows_when_it_listens(capsys: pytest.CaptureFixture[str]) -> None:
     shown = cli.Shown(Messages("fr"))
-    for state in Waking:
-        shown.waking(state)
-    assert capsys.readouterr().err.splitlines() == ["Endormi.", "J'écoute."]
+    for uses in ({Use.VOICE}, {Use.VOICE, Use.TOOL}, {Use.TOOL}, frozenset()):
+        shown.engaged(frozenset(uses))
+    assert capsys.readouterr().err.splitlines() == ["J'écoute.", "Endormi."], "when the voice wakes and sleeps only"
 
 
 def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
@@ -323,12 +326,13 @@ def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
                          **options(argv, wake_word))  # fmt: skip
 
     robot = satellite(["--input-device", "2"], wake_word="Reachy")
-    assert robot.manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY}, "a word heard, people heard"
+    heard = {AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, ACKNOWLEDGE, TOOLS}
+    assert robot.manifest.names == heard, "a word heard, people heard"
     assert robot.hears_words
     own = options(["--wake-variants", "Ritchie, Richi,Ritchie", "--wake-sensitivity", "0.8"], wake_word="Richie")
     assert own["wake_word"] == WakeSpec("Richie", ("Ritchie", "Richi"), 0.8)
     without_the_wake_extra(monkeypatch)
-    assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
+    assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE, TOOLS}
 
 
 async def test_a_driver_that_wraps_the_satellite_is_served_with_its_own_run(

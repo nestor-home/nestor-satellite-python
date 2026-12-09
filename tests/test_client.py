@@ -18,8 +18,10 @@ from nestor.modules.satellites import SleepReason
 from nestor.modules.satellites import wire as server
 
 from nestor_satellite import (
+    ACKNOWLEDGE,
     AUDIO_CAPTURE,
     AUDIO_PLAYBACK,
+    EXPRESSION,
     IDENTIFY,
     PAIRING_CODE,
     PAIRING_URI,
@@ -27,6 +29,7 @@ from nestor_satellite import (
     SPEECH_ACTIVITY,
     TEXT_DISPLAY,
     TEXT_INPUT,
+    TOOLS,
     VIDEO_CAPTURE,
     Body,
     Camera,
@@ -44,11 +47,11 @@ from nestor_satellite import (
     Satellite,
     SilenceSource,
     TokenStore,
+    Use,
     VoiceActivity,
     WakeEngines,
     WakeSpec,
     WakeWord,
-    Waking,
     wire,
 )
 
@@ -110,7 +113,7 @@ def test_without_a_speaker_or_with_a_screen_the_code_is_not_spoken(tmp_path: Pat
         ({"text_display": lambda _text, _final: None}, {TEXT_DISPLAY}),
         ({"text_input": True}, {TEXT_INPUT}),
         ({"source": SilenceSource()}, {AUDIO_CAPTURE}),
-        ({"sink": RecordingSink()}, {AUDIO_PLAYBACK}),
+        ({"sink": RecordingSink()}, {AUDIO_PLAYBACK, ACKNOWLEDGE, TOOLS}),
         ({"source": SilenceSource(), "vad": Quiet()}, {AUDIO_CAPTURE, SPEECH_ACTIVITY}),
     ],
     ids=["nothing", "a text display", "typing", "a microphone", "a speaker", "a voice activity"],
@@ -121,7 +124,9 @@ def test_text_and_audio_capabilities_follow_from_what_the_satellite_is_given(
     assert satellite(tmp_path, IDENTIFY, **options).manifest.names == declared | {IDENTIFY}
 
 
-@pytest.mark.parametrize("claimed", [TEXT_DISPLAY, TEXT_INPUT, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY])
+@pytest.mark.parametrize(
+    "claimed", [TEXT_DISPLAY, TEXT_INPUT, AUDIO_CAPTURE, AUDIO_PLAYBACK, SPEECH_ACTIVITY, ACKNOWLEDGE]
+)
 def test_a_manifest_cannot_claim_text_or_audio_the_satellite_was_not_given(tmp_path: Path, claimed: str) -> None:
     with pytest.raises(ValueError, match="follow from what the satellite is given"):
         satellite(tmp_path, claimed)
@@ -254,7 +259,7 @@ async def test_an_unreachable_core_is_retried_until_cancelled_and_audio_is_relea
         while len(sink.played) < len(UNREACHABLE_FR):
             await asyncio.sleep(0.01)
     assert bytes(sink.played) == UNREACHABLE_FR, "it says so itself, in its language"
-    assert speaker.waking is Waking.ASLEEP
+    assert speaker.engaged == set()
     running.cancel()
     with pytest.raises(asyncio.CancelledError):
         await running
@@ -423,7 +428,7 @@ async def test_failed_audio_is_offered_again_and_a_refused_token_pairs_again(
         device = linked(core, tmp_path, await core.enrollment(), source=source, sink=RecordingSink(), display=Screen())
         async with running(device):
             link = await core.next_link()
-            assert link.allowed == {AUDIO_CAPTURE, AUDIO_PLAYBACK}
+            assert link.allowed == {AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE, TOOLS}
             async with asyncio.timeout(10):
                 while core.audio_offers < 2:
                     await asyncio.sleep(0.02)
@@ -454,12 +459,12 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.
 
 
-class WakingWatcher(Body):
+class Engaged(Body):
     def __init__(self) -> None:
-        self.states: list[Waking] = []
+        self.sets: list[frozenset[Use]] = []
 
-    def waking(self, state: Waking) -> None:
-        self.states.append(state)
+    def engaged(self, uses: frozenset[Use]) -> None:
+        self.sets.append(uses)
 
 
 async def heard(session: Session, loud: bool, frames: int = 100) -> bool:
@@ -472,7 +477,7 @@ async def heard(session: Session, loud: bool, frames: int = 100) -> bool:
 
 
 async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores_sleep(tmp_path: Path) -> None:
-    body = WakingWatcher()
+    body = Engaged()
     async with Core(voice=True).serving() as core:
         device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
                         display=Screen(), body=body)  # fmt: skip
@@ -490,7 +495,7 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             assert not await heard(session, loud=True, frames=25), "asleep again (W4)"
             await link.send(server.ListenIntent(), id="listen-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "listen-1"}
-            assert device.waking is Waking.ASLEEP, "the core said nothing aloud: it cannot open the microphone (W5)"
+            assert device.engaged == set(), "the core said nothing aloud: it cannot open the microphone (W5)"
             core.voice.talking = True  # a question, played on the device
             await asyncio.sleep(0.5)
             core.voice.talking = False
@@ -502,10 +507,10 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
             assert device.wake()
             await link.close(1001)
             async with asyncio.timeout(5):
-                while device.waking is not Waking.ASLEEP:
+                while device.engaged:
                     await asyncio.sleep(0.01)
-    awake, asleep = Waking.AWAKE, Waking.ASLEEP
-    assert body.states == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
+    awake, asleep = {Use.VOICE}, set()
+    assert body.sets == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
 
 
 async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(
@@ -525,6 +530,64 @@ async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim
     assert "does not take this device's microphone" in caplog.text
     assert "cannot be reached" not in caplog.text
     assert not any(sink.played), "it says nothing aloud"
+
+
+def test_a_device_that_can_show_an_acknowledgement_declares_it(tmp_path: Path) -> None:
+    assert satellite(tmp_path, EXPRESSION).manifest.names == {EXPRESSION, ACKNOWLEDGE}, "a nod"
+    assert ACKNOWLEDGE in satellite(tmp_path, sink=RecordingSink()).manifest.names, "a chime"
+    assert satellite(tmp_path, text_display=lambda *_: None).manifest.names == {TEXT_DISPLAY}, "nothing to show it"
+
+
+class Nodding(Body):
+    def __init__(self) -> None:
+        self.nods = 0
+
+    def acknowledge(self) -> None:
+        self.nods += 1
+
+
+@pytest.mark.parametrize("speaker", [True, False], ids=["a speaker allowed", "a body only"])
+async def test_an_acknowledgement_nods_and_chimes_on_a_speaker_the_household_allowed(
+    tmp_path: Path, speaker: bool
+) -> None:
+    sink, body = RecordingSink(16_000), Nodding()
+    async with Core().serving() as core:
+        uri = await core.enrollment([AUDIO_PLAYBACK] if speaker else [EXPRESSION])
+        device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, display=Screen(), body=body)
+        async with running(device):
+            link = await core.next_link()
+            await link.send_raw("intent.acknowledge", {}, "ok-1")
+            assert (await link.next_of("ack"))["payload"] == {"of": "ok-1"}
+            await asyncio.sleep(0.5)
+    assert body.nods == 1
+    assert bytes(sink.played) == (recorded("acknowledge.wav") if speaker else b""), "never on a speaker not allowed"
+
+
+@pytest.mark.parametrize("call", [False, True], ids=["while the core's voice plays", "during a call"])
+async def test_the_chime_plays_whole_between_frames_of_the_cores_voice_and_never_over_a_call(
+    tmp_path: Path, call: bool
+) -> None:
+    sink = RecordingSink(16_000)
+    async with Core(voice=True).serving() as core:
+        assert core.voice is not None
+        uri = await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK])
+        device = linked(core, tmp_path, uri, source=SilenceSource(), sink=sink, display=Screen())
+        async with running(device):
+            link = await core.next_link()
+            core.voice.talking = True  # it speaks: its frames keep coming
+            if call:
+                core.relay.opened.add("call-1")
+                await link.send(server.MediaOpenIntent(session="call-1", video=False, audio=True, max_s=60))
+                await link.next_of("ack")
+                await core.relay.next()
+            async with asyncio.timeout(10):
+                while len(sink.played) < 16_000:  # half a second heard
+                    await asyncio.sleep(0.02)
+            await link.send_raw("intent.acknowledge", {}, "ok-1")
+            assert (await link.next_of("ack"))["payload"] == {"of": "ok-1"}
+            await asyncio.sleep(0.5)
+    chime = recorded("acknowledge.wav")
+    assert (chime in bytes(sink.played)) is not call, "whole, between two frames; never over a call"
 
 
 def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(tmp_path: Path) -> None:

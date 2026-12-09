@@ -9,6 +9,10 @@ here serve tests and devices without one or the other. They travel over WebRTC
 import asyncio
 import time
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from nestor_satellite.volume import Volume
 
 FRAME_S = 0.02
 
@@ -45,6 +49,37 @@ class AudioSink(ABC):
     @abstractmethod
     async def write(self, pcm: bytes) -> None:
         """Play audio as it arrives; must not block for long."""
+
+
+class Playback(AudioSink):
+    """The speaker's one way in, for everything played on it (the core's voice, a call, the recorded voice, a chime):
+    one write at a time, so a sound inserted between two frames is played whole, never cut into another's audio; and
+    everything at the device's `volume`."""
+
+    def __init__(self, sink: AudioSink, volume: "Volume") -> None:
+        self.sample_rate = sink.sample_rate
+        self._sink, self._volume = sink, volume
+        self._lock = asyncio.Lock()  # held for one write, never for a whole stream
+        self._inserted: set[asyncio.Task[None]] = set()
+
+    async def start(self) -> None:
+        await self._sink.start()
+
+    async def close(self) -> None:
+        for task in self._inserted:
+            task.cancel()
+        await asyncio.gather(*self._inserted, return_exceptions=True)
+        await self._sink.close()
+
+    async def write(self, pcm: bytes) -> None:
+        async with self._lock:
+            await self._sink.write(self._volume.apply(pcm))
+
+    def insert(self, pcm: bytes) -> None:
+        """Play `pcm` whole, between two frames of whatever is playing; returns at once."""
+        task = asyncio.get_running_loop().create_task(self.write(pcm))
+        self._inserted.add(task)
+        task.add_done_callback(self._inserted.discard)
 
 
 class SilenceSource(AudioSource):

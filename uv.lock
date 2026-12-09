@@ -1293,6 +1293,7 @@ source = { editable = "." }
 dependencies = [
     { name = "fluent-runtime" },
     { name = "httpx" },
+    { name = "jsonschema" },
     { name = "packaging" },
     { name = "websockets" },
 ]
@@ -1323,7 +1324,6 @@ wake = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "jsonschema" },
     { name = "lefthook" },
     { name = "nestor-home", extra = ["media", "voice"] },
     { name = "pytest" },
@@ -1344,6 +1344,7 @@ requires-dist = [
     { name = "av", marker = "extra == 'wake'", specifier = ">=14" },
     { name = "fluent-runtime", specifier = ">=0.4.0" },
     { name = "httpx", specifier = ">=0.28.1" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "numpy", marker = "extra == 'wake'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'wake'", specifier = ">=1.20" },
     { name = "opencv-python-headless", marker = "extra == 'opencv'", specifier = ">=4.10" },
@@ -1357,7 +1358,6 @@ provides-extras = ["voice", "video", "opencv", "wake", "sounddevice", "qr"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "lefthook", specifier = "==2.3.2" },
     { name = "nestor-home", extras = ["voice", "media"], specifier = "==0.20.1" },
     { name = "pytest", specifier = "==9.2.0" },

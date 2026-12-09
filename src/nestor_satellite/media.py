@@ -18,6 +18,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from nestor_satellite import wire
+from nestor_satellite.engaged import Engagement, Use
 from nestor_satellite.i18n import Messages
 from nestor_satellite.protocol import AUDIO_CAPTURE, AUDIO_PLAYBACK, VIDEO_CAPTURE
 
@@ -68,6 +69,7 @@ class MediaSessions:
         still: Still | None,
         reply: Callable[[dict[str, Any]], None],
         voice: VoiceHold,
+        engagement: Engagement,
         messages: Messages,
         on_media: Indicator | None = None,
     ) -> None:
@@ -75,6 +77,7 @@ class MediaSessions:
         self._calls = calls and allowed >= CALL
         self._connect, self._still, self._reply = connect, still, reply
         self._voice, self._messages, self._on_media = voice, messages, on_media
+        self._engagement = engagement  # a call, a person watching, a picture being taken
         self._live: dict[str, asyncio.Task[None]] = {}  # by session id
         self._pictures: set[asyncio.Task[None]] = set()
         self._call: str | None = None  # the session that has the microphone and the speaker, until told to end
@@ -116,6 +119,7 @@ class MediaSessions:
             return
         if intent.audio:
             self._call = intent.session
+        self._engagement.begin(*_uses(intent))
         self._live[intent.session] = task = asyncio.create_task(self._carry(intent))
         task.add_done_callback(lambda done: self._ended(intent, done))
         self._indicate()
@@ -137,6 +141,7 @@ class MediaSessions:
 
     def _ended(self, intent: wire.MediaOpenIntent, task: asyncio.Task[None]) -> None:
         del self._live[intent.session]
+        self._engagement.end(*_uses(intent))
         if intent.audio:
             self._hanging_up.discard(task)
             if self._call == intent.session:
@@ -151,9 +156,11 @@ class MediaSessions:
             return
         task = asyncio.create_task(self._picture(intent_id, self._still))
         self._pictures.add(task)
+        self._engagement.begin(Use.SNAPSHOT)
 
         def taken(_: asyncio.Task[None]) -> None:
             self._pictures.discard(task)
+            self._engagement.end(Use.SNAPSHOT)
             self._indicate()
 
         task.add_done_callback(taken)
@@ -170,3 +177,8 @@ class MediaSessions:
         if self._on_media is not None and self.active != self._shown:
             self._shown = self.active
             self._on_media(self._shown)
+
+
+def _uses(intent: wire.MediaOpenIntent) -> tuple[Use, ...]:
+    """What a session occupies the device with: a call when it carries audio, a person watching when it films."""
+    return (Use.CALL,) * intent.audio + (Use.LIVE,) * intent.video
