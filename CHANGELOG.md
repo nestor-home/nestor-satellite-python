@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.10.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.9.1...v0.10.0) (2026-12-09)
+
+
+### ⚠ BREAKING CHANGES
+
+* device tools, acknowledgements and the engaged set ([#83](https://github.com/nestor-home/nestor-satellite-python/issues/83))
+
+### Features
+
+* device tools, acknowledgements and the engaged set ([#83](https://github.com/nestor-home/nestor-satellite-python/issues/83)) ([4ec2755](https://github.com/nestor-home/nestor-satellite-python/commit/4ec2755a9a9979a795f91816cbb6099495d252d2))
+
 ## [0.9.1](https://github.com/nestor-home/nestor-satellite-python/compare/v0.9.0...v0.9.1) (2026-12-09)
 
 
