@@ -142,9 +142,10 @@ Nestor lets a device film only over TLS (`https://`), or on the core's machine. 
 
 Every WebRTC connection (the voice, a session) reaches Nestor through the STUN and TURN servers Nestor gives, with the
 credentials it makes for the device, and through no other: a device has no ICE setting of its own. A connection keeps
-the servers it started with; the next one takes the latest. aiortc uses only the first STUN server and the first TURN
-server it is given (a TURN over UDP or TCP, or TLS over TCP), and reads no IPv6 address: it leaves such an
-address aside.
+the servers it started with; the next one takes the latest. The voice's connection is the exception: given new servers,
+it is made again with them as soon as the device is asleep and nothing occupies it, never during a conversation. aiortc
+uses only the first STUN server and the first TURN server it is given (a TURN over UDP or TCP, or TLS over TCP), and
+reads no IPv6 address: it leaves such an address aside.
 
 What occupies the device reaches the body as one set, each time it changes: `Body.engaged(uses)`, with `Use.VOICE`
 while awake, `Use.CALL` and `Use.LIVE` during a call or while a person watches, `Use.SNAPSHOT` while a picture is

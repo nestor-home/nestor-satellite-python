@@ -50,9 +50,20 @@ class VoiceHold:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    def renew(self) -> None:
+        """Running, its connection is closed and offered again at once (R1, the latest ICE servers); held, nothing."""
+        if (task := self._task) is not None:
+            task.cancel()
+            self._task = asyncio.ensure_future(self._after(task))
+
     async def end(self) -> None:
         self._ended = True
         await self.hold()
+
+    async def _after(self, closing: asyncio.Future[None]) -> None:
+        await asyncio.gather(closing, return_exceptions=True)
+        assert self._hear is not None  # running, so given
+        await self._hear()
 
 
 class MediaSessions:

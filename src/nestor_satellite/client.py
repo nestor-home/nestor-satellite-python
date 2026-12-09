@@ -32,7 +32,7 @@ import importlib.util
 import json
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from enum import IntEnum
 from pathlib import Path
@@ -238,7 +238,7 @@ class Satellite:
             tools=offered.specs,
         )
         self.body = body or Body()
-        self._engagement = Engagement(self.body.engaged)
+        self._engagement = Engagement(self._engaged)
         self._tools = offered
         self._text_display = text_display
         self._gate = (
@@ -278,6 +278,8 @@ class Satellite:
         self._outbox: asyncio.Queue[dict[str, Any]] | None = None
         self.welcome: wire.Welcome | None = None
         self._ice: tuple[wire.IceServer, ...] = ()  # the core's last (R1): each new WebRTC connection takes them
+        self._heard: tuple[wire.IceServer, ...] | None = None  # those of the voice's connection, while it is up
+        self._renew: Callable[[], None] = lambda: None  # the voice made again with the latest servers, once at rest
 
     async def run(self) -> None:
         """Run until cancelled, or until a newer link of this device replaces this one: pair when
@@ -380,6 +382,12 @@ class Satellite:
         else:
             self._engagement.end(Use.VOICE)
 
+    def _engaged(self, uses: frozenset[Use]) -> None:
+        """What occupies the device changed: the body shows it, and at rest the voice may take the latest servers."""
+        self.body.engaged(uses)
+        if not uses:
+            self._renew()
+
     def _chime(self) -> None:
         """`intent.acknowledge`, on a speaker the household allowed: between two frames of the core's voice, never over
         what the recorded voice says or a call."""
@@ -468,8 +476,16 @@ class Satellite:
 
         def ice(servers: tuple[wire.IceServer, ...]) -> None:
             """The core's servers (`welcome.ice`, then each `intent.ice`): for the next connections; those established
-            keep theirs (R1)."""
+            keep theirs (R1), but the voice's, made again with them once the device is at rest."""
             self._ice = servers
+            renew()
+
+        def renew() -> None:
+            """R1: the voice's connection, made with older servers, is made again with the latest while nothing
+            occupies the device (asleep, no call, session or tool); never during a conversation."""
+            if self._heard not in (None, self._ice) and not self._engagement.uses:
+                self._heard = None
+                voice.renew()
 
         calls = (
             ToolCalls(self._tools, outbox.put_nowait, engagement=self._engagement, messages=self.messages)
@@ -492,6 +508,7 @@ class Satellite:
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
         welcomed = False
+        self._renew = renew
         async with websockets.connect(
             url, open_timeout=10, ping_interval=PING_S, ping_timeout=SILENCE_S - PING_S
         ) as link:
@@ -529,6 +546,7 @@ class Satellite:
                 pass
             finally:
                 self._outbox = None
+                self._renew = lambda: None
                 await voice.end()
                 if sessions is not None:
                     await sessions.close()
@@ -585,12 +603,13 @@ class Satellite:
         backoff = Backoff(self._backoff)
         while True:
             failure = None
+            self._heard = self._ice
             try:
                 await self._audio.connect(
                     http,
                     self.manifest.device.id,
                     token,
-                    ice=self._ice,
+                    ice=self._heard,
                     source=self._gate if AUDIO_CAPTURE in allowed else None,
                     sink=self._sink if AUDIO_PLAYBACK in allowed else None,
                     on_played=self._played,
@@ -602,6 +621,8 @@ class Satellite:
                 return
             except Exception as error:
                 failure = str(error) or type(error).__name__
+            finally:
+                self._heard = None
             delay = backoff.next()
             if failure is not None:
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))

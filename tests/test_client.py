@@ -457,31 +457,41 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
     assert not peers, "no peer connection is opened for a microphone that failed"
 
 
-async def test_each_new_connection_reaches_the_core_through_the_servers_it_gave_last_with_their_credentials(
-    tmp_path: Path,
-) -> None:
-    """R1: the voice through the welcome's servers, even with an address aiortc cannot read among them; renewed by
-    `intent.ice`, the voice keeps its connection and a call opened after goes through the new ones."""
-    async with Turn({"1:enceinte": "first", "2:enceinte": "second"}).serving() as turn:
+async def test_the_voice_takes_the_cores_new_servers_once_at_rest_never_while_awake(tmp_path: Path) -> None:
+    """R1: the voice through the welcome's servers, even with an address aiortc cannot read among them; given new ones
+    while awake, it keeps its connection until it sleeps, then offers again through them; given new ones at rest, it
+    offers again at once."""
+    async with Turn({"1:enceinte": "first", "2:enceinte": "second", "3:enceinte": "third"}).serving() as turn:
         relay = f"turn:127.0.0.1:{turn.port}?transport=udp"
-        unread = "turn:[::1]:3478"  # an address aiortc cannot read (IPv6) is left aside, not the servers with it
-        given = [{"urls": [unread, relay], "username": "1:enceinte", "credential": "first"}]
-        async with Core(voice=True, ice=given).serving() as core:
+        unread = "turn:[::1]:3478"  # IPv6: left aside, not the servers with it
+
+        def servers(username: str, credential: str) -> list[dict[str, Any]]:
+            return [{"urls": [unread, relay], "username": username, "credential": credential}]
+
+        async with Core(voice=True, ice=servers("1:enceinte", "first")).serving() as core:
             assert core.voice is not None
-            uri = await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK])
-            device = linked(core, tmp_path, uri, source=SilenceSource(), sink=RecordingSink(), display=Screen())
+            device = linked(core, tmp_path, await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK]),
+                            source=SilenceSource(), sink=RecordingSink(), display=Screen())  # fmt: skip
             async with running(device):
                 link = await core.next_link()
-                await core.voice.next()
+                first = await core.voice.next()
                 assert turn.authenticated == ["1:enceinte"], "through the welcome's server"
-                renewed = [{"urls": [relay], "username": "2:enceinte", "credential": "second"}]
-                await link.send_raw("intent.ice", {"servers": renewed}, "ice-1")
+                await first.frames("audio", 1)  # up: the device can wake
+                assert device.wake()
+                await link.send_raw("intent.ice", {"servers": servers("2:enceinte", "second")}, "ice-1")
                 assert (await link.next_of("ack"))["payload"] == {"of": "ice-1"}
-                core.relay.opened.add("call-1")
-                await link.send(server.MediaOpenIntent(session="call-1", video=False, audio=True, max_s=60))
-                await core.relay.next()
-                assert turn.authenticated == ["1:enceinte", "2:enceinte"], "the call, through the new servers"
-                assert core.audio_offers == 1, "the voice's connection is not offered again"
+                await asyncio.sleep(0.3)
+                assert first.connection.connectionState == "connected", "awake: never during a conversation"
+                await link.send(server.SleepIntent(reason=SleepReason.ENDED), id="sleep-1")
+                second = await core.voice.next()
+                await first.ended()
+                assert turn.authenticated == ["1:enceinte", "2:enceinte"], "asleep: through the new servers"
+                await second.frames("audio", 1)
+                await link.send_raw("intent.ice", {"servers": servers("3:enceinte", "third")}, "ice-2")
+                await core.voice.next()
+                await second.ended()
+                assert turn.authenticated[-1] == "3:enceinte", "at rest: through the newest at once"
+                assert core.audio_offers == 3
 
 
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.

@@ -42,6 +42,7 @@ from nestor_satellite import (
 
 from .core import Core, Tone, _free_port
 from .test_client import running
+from .turn import Turn
 
 DEVICE = Device("camera-entree", "raspberry-pi-zero", "entree")
 CALL = [AUDIO_CAPTURE, AUDIO_PLAYBACK]
@@ -407,3 +408,21 @@ async def test_a_person_watches_calls_and_takes_a_picture_through_the_satellite_
     assert picture[:2] == b"\xff\xd8", "a JPEG"
     assert not [path for path in requests.paths if path.endswith("/audio")], "no voice offered to a core without one"
     assert json.dumps(shown) == "[true, false, true, false, true, false]"
+
+
+async def test_a_session_reaches_the_core_through_the_servers_it_gave_last(tmp_path: Path) -> None:
+    """R1: a session opened after `intent.ice` connects through the new servers, with their credentials."""
+    async with Turn({"1:camera": "first", "2:camera": "second"}).serving() as turn:
+        relay = f"turn:127.0.0.1:{turn.port}?transport=udp"
+        given = [{"urls": [relay], "username": "1:camera", "credential": "first"}]
+        async with Core(ice=given).serving() as core:
+            satellite = device(core, tmp_path, await core.enrollment(EVERYTHING), camera=Lens())
+            async with running(satellite):
+                link = await core.next_link()
+                renewed = [{"urls": [relay], "username": "2:camera", "credential": "second"}]
+                await link.send_raw("intent.ice", {"servers": renewed}, "ice-1")
+                assert (await link.next_of("ack"))["payload"] == {"of": "ice-1"}
+                core.relay.opened.add("live")
+                await link.send(opening("live", video=True, audio=False))
+                await (await core.relay.next()).frames("video", 1)
+                assert turn.authenticated == ["2:camera"]

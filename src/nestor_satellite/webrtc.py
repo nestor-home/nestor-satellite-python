@@ -9,8 +9,9 @@ Sessions a person opens (`media`): asked by the core on the link, the satellite 
 microphone while it plays what the core sends. It only ever connects out: it listens on no port.
 
 How each connection reaches the core (R1): with exactly the ICE servers the core gave last (`welcome.ice`, then each
-`intent.ice`), none other; without any, directly. A connection keeps the servers it started with. aiortc uses only the
-first STUN and the first TURN server among them (a TURN over UDP or TCP, or TLS over TCP; no STUN over TLS), and
+`intent.ice`), none other; without any, directly. A connection keeps the servers it started with, but the voice's: made
+with older servers, it is made again with the latest once the device is at rest (the satellite does). aiortc uses only
+the first STUN and the first TURN server among them (a TURN over UDP or TCP, or TLS over TCP; no STUN over TLS), and
 reads no IPv6 address: such an address is left aside.
 """
 
