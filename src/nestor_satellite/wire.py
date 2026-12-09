@@ -31,7 +31,8 @@ OUTPUT_MAX = 8000  # characters of what a tool gives the model
 TOOL_ERROR_MAX = 500  # characters of why a tool failed
 ICE_SERVERS_MAX = 4  # ICE servers the core gives at once
 ICE_URLS_MAX = 8  # addresses of one ICE server
-_ICE_SCHEMES = ("stun:", "stuns:", "turn:", "turns:")
+ICE_TEXT_MAX = 512  # characters of an ICE server's address, username or credential
+_ICE_URL = re.compile(r"(stun|stuns|turn|turns):\S+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _FORMAT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -384,20 +385,27 @@ def _wake(value: Any) -> WakeSetting:
 
 
 def _ice(value: Any) -> tuple[IceServer, ...]:
-    if not isinstance(value, list) or len(value) > ICE_SERVERS_MAX:
+    if not isinstance(value, list):
+        raise ValueError("expected a list of ICE servers")
+    if len(value) > ICE_SERVERS_MAX:
         raise ValueError(f"expected at most {ICE_SERVERS_MAX} ICE servers")
     return tuple(_ice_server(server) for server in value)
 
 
 def _ice_server(value: Any) -> IceServer:
-    urls, username, credential = value["urls"], value.get("username"), value.get("credential")
+    urls = value["urls"]
     if not isinstance(urls, list) or not 0 < len(urls) <= ICE_URLS_MAX:
         raise ValueError(f"expected 1 to {ICE_URLS_MAX} addresses of an ICE server")
-    if not all(isinstance(url, str) and url.startswith(_ICE_SCHEMES) for url in urls):
+    if not all(_ice_text(url) and _ICE_URL.fullmatch(url) for url in urls):
         raise ValueError("expected stun:, stuns:, turn: or turns: addresses")
-    if (username, credential) != (None, None) and not (isinstance(username, str) and isinstance(credential, str)):
-        raise ValueError("expected a username and a credential, strings, together or neither")
-    return IceServer(tuple(urls), username, credential)
+    given = {"username", "credential"} & value.keys()  # both or neither, absent and never null
+    if given and not (len(given) == 2 and _ice_text(value["username"]) and _ice_text(value["credential"])):
+        raise ValueError("expected a username and a credential together, or neither")
+    return IceServer(tuple(urls), value.get("username"), value.get("credential"))
+
+
+def _ice_text(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= ICE_TEXT_MAX
 
 
 def _word(value: Any) -> bool:

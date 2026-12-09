@@ -51,7 +51,7 @@ def test_intents_reach_the_body_and_are_acknowledged_by_id() -> None:
     assert [c for c in body.calls if c[0] != "heartbeat"] == [
         ("behavior", Behavior.SPEAKING), ("expression", (Expression.JOY, 0.5)), ("beat", None), ("identify", None)
     ]  # fmt: skip
-    assert [m["payload"]["of"] for m in sent] == ["a", "b", "c", "d", "e"]
+    assert [(m["type"], m["payload"]["of"]) for m in sent] == [("ack", of) for of in "abcde"]
 
 
 def test_an_acknowledgement_reaches_the_body_and_the_chime_and_a_tool_call_its_tools() -> None:

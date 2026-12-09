@@ -174,9 +174,13 @@ def test_a_tool_call_off_contract_is_refused() -> None:
     "servers",
     [[{"urls": []}], [{"urls": ["http://turn.example.org"]}], [{"urls": ["turn:t"] * 9}],
      [{"urls": ["turn:t"], "username": "u"}], [{"urls": ["turn:t"], "credential": "c"}],
-     [{"urls": ["turn:t"], "username": 1, "credential": "c"}], ["stun:t"], [STUN] * 5],
+     [{"urls": ["turn:t"], "username": 1, "credential": "c"}], ["stun:t"], [STUN] * 5, [{"urls": ["stun:"]}],
+     [{"urls": ["turn:t t"]}], [{"urls": ["turn:" + "t" * 508]}],
+     [{"urls": ["turn:t"], "username": "", "credential": ""}],
+     [{"urls": ["turn:t"], "username": None, "credential": None}]],
     ids=["no address", "not stun or turn", "too many addresses", "a username alone", "a credential alone",
-         "a username not a string", "an address, not a server", "too many servers"],
+         "a username not a string", "an address, not a server", "too many servers", "no host", "a space",
+         "an address too long", "empty credentials", "null credentials"],
 )  # fmt: skip
 def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers: list[dict[str, Any]]) -> None:
     data = {"type": "intent.ice", "id": "m-1", "at": "2026-12-10T12:00:00+00:00", "payload": {"servers": servers}}
