@@ -32,7 +32,7 @@ import importlib.util
 import json
 import logging
 import os
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from enum import IntEnum
 from pathlib import Path
@@ -142,7 +142,6 @@ class Satellite:
         enrollment: str | None = None,
         locale: str | None = None,
         environ: Mapping[str, str] | None = None,
-        ice_servers: list[str] | None = None,
         cache: str | Path | None = None,
         poll_s: float = 1.0,
         backoff_s: tuple[float, float] = (0.5, 30.0),
@@ -154,8 +153,8 @@ class Satellite:
         `text_display(text, final)`: shows the assistant's words (`text.display`);
         `text_input`: a person can type on the device, sent with `send_text` (`text.input`);
         `source`, `sink`: the microphone and the speaker (`audio.capture`, `audio.playback`), over WebRTC:
-        they need `pip install nestor-satellite[voice]`. `ice_servers` (e.g.
-        `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network.
+        they need `pip install nestor-satellite[voice]`. Every WebRTC connection reaches the core through the ICE
+        servers the core gives (R1), never servers of the device's own.
         The microphone goes to the core only while the device is awake: from the household's wake word heard on the
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
@@ -200,13 +199,13 @@ class Satellite:
             raise ValueError(self.messages("no-core"))
         self.core, self.tokens = core.rstrip("/"), tokens
         audio = source is not None or sink is not None
-        self._audio: WebRtcAudio | None = _webrtc(ice_servers) if audio else None
+        self._audio: WebRtcAudio | None = _webrtc() if audio else None
         self._media: WebRtcMedia | None = None
         self._feed: CameraFeed | None = None
         if camera is not None:
             self._feed = _feed(camera)
         if camera is not None or (source is not None and sink is not None):
-            self._media = _webrtc_media(ice_servers)
+            self._media = _webrtc_media()
         device = manifest.device.id
         self.volume: Volume | None = None
         """The device's volume, 0 to 100, with a `sink`: the assistant's `volume` tool and the application (`level`,
@@ -239,7 +238,7 @@ class Satellite:
             tools=offered.specs,
         )
         self.body = body or Body()
-        self._engagement = Engagement(self.body.engaged)
+        self._engagement = Engagement(self._engaged)
         self._tools = offered
         self._text_display = text_display
         self._gate = (
@@ -278,6 +277,9 @@ class Satellite:
         self._backoff = backoff_s
         self._outbox: asyncio.Queue[dict[str, Any]] | None = None
         self.welcome: wire.Welcome | None = None
+        self._ice: tuple[wire.IceServer, ...] = ()  # the core's last (R1): each new WebRTC connection takes them
+        self._heard: tuple[wire.IceServer, ...] | None = None  # those of the voice's connection, while it is up
+        self._renew: Callable[[], None] = lambda: None  # the voice made again with the latest servers, once at rest
 
     async def run(self) -> None:
         """Run until cancelled, or until a newer link of this device replaces this one: pair when
@@ -380,6 +382,12 @@ class Satellite:
         else:
             self._engagement.end(Use.VOICE)
 
+    def _engaged(self, uses: frozenset[Use]) -> None:
+        """What occupies the device changed: the body shows it, and at rest the voice may take the latest servers."""
+        self.body.engaged(uses)
+        if not uses:
+            self._renew()
+
     def _chime(self) -> None:
         """`intent.acknowledge`, on a speaker the household allowed: between two frames of the core's voice, never over
         what the recorded voice says or a call."""
@@ -466,6 +474,19 @@ class Satellite:
                 self._words.given(setting, http, f"/satellites/{self.manifest.device.id}/wake-model", token,
                                   lambda message: self._offer(AUDIO_CAPTURE, message))  # fmt: skip
 
+        def ice(servers: tuple[wire.IceServer, ...]) -> None:
+            """The core's servers (`welcome.ice`, then each `intent.ice`): for the next connections; those established
+            keep theirs (R1), but the voice's, made again with them once the device is at rest."""
+            self._ice = servers
+            renew()
+
+        def renew() -> None:
+            """R1: the voice's connection, made with older servers, is made again with the latest while nothing
+            occupies the device (asleep, no call, session or tool); never during a conversation."""
+            if self._heard not in (None, self._ice) and not self._engagement.uses:
+                self._heard = None
+                voice.renew()
+
         calls = (
             ToolCalls(self._tools, outbox.put_nowait, engagement=self._engagement, messages=self.messages)
             if self._tools
@@ -482,11 +503,12 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, tool=tool, chime=self._chime)  # fmt: skip
+                                wake_word=wake_word, ice=ice, tool=tool, chime=self._chime)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
         welcomed = False
+        self._renew = renew
         async with websockets.connect(
             url, open_timeout=10, ping_interval=PING_S, ping_timeout=SILENCE_S - PING_S
         ) as link:
@@ -498,6 +520,7 @@ class Satellite:
                             continue
                         waiting.reschedule(None)
                         welcomed, self.welcome, self._outbox = True, welcome, outbox
+                        ice(welcome.ice)
                         if self._gate is not None:
                             self._gate.linked()
                         if welcome.wake is not None:
@@ -523,6 +546,7 @@ class Satellite:
                 pass
             finally:
                 self._outbox = None
+                self._renew = lambda: None
                 await voice.end()
                 if sessions is not None:
                     await sessions.close()
@@ -549,7 +573,7 @@ class Satellite:
         async def connect(intent: wire.MediaOpenIntent) -> None:
             video = await feed.open() if intent.video and feed is not None else None
             try:
-                await media.connect(http, device, token, intent.session, video=video,
+                await media.connect(http, device, token, intent.session, ice=self._ice, video=video,
                                     source=self._gate.tap() if intent.audio and self._gate is not None else None,
                                     sink=self._sink if intent.audio else None)  # fmt: skip
             finally:
@@ -579,11 +603,13 @@ class Satellite:
         backoff = Backoff(self._backoff)
         while True:
             failure = None
+            self._heard = self._ice
             try:
                 await self._audio.connect(
                     http,
                     self.manifest.device.id,
                     token,
+                    ice=self._heard,
                     source=self._gate if AUDIO_CAPTURE in allowed else None,
                     sink=self._sink if AUDIO_PLAYBACK in allowed else None,
                     on_played=self._played,
@@ -595,6 +621,8 @@ class Satellite:
                 return
             except Exception as error:
                 failure = str(error) or type(error).__name__
+            finally:
+                self._heard = None
             delay = backoff.next()
             if failure is not None:
                 logger.warning("%s", self.messages("audio-failed", error=failure, seconds=round(delay, 2)))
@@ -647,18 +675,18 @@ def _close(code: int | None) -> int | None:
         return code
 
 
-def _webrtc(ice_servers: list[str] | None) -> "WebRtcAudio":
+def _webrtc() -> "WebRtcAudio":
     try:
         from nestor_satellite.webrtc import WebRtcAudio
     except ImportError as error:
         raise RuntimeError("a microphone or a speaker needs `pip install nestor-satellite[voice]`") from error
-    return WebRtcAudio(ice_servers)
+    return WebRtcAudio()
 
 
-def _webrtc_media(ice_servers: list[str] | None) -> "WebRtcMedia":
+def _webrtc_media() -> "WebRtcMedia":
     from nestor_satellite.webrtc import WebRtcMedia  # importable: the camera or the audio needed it already
 
-    return WebRtcMedia(ice_servers)
+    return WebRtcMedia()
 
 
 def _resampler() -> "Resampler":

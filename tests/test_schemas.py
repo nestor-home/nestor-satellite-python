@@ -125,16 +125,38 @@ def test_a_tool_result_holds_its_output_or_its_error() -> None:
         wire.tool_result("", output="ok")
 
 
+TURN = {
+    "urls": ["turn:turn.example.org:3478?transport=udp", "turns:turn.example.org:5349?transport=tcp"],
+    "username": "1765400000:enceinte-salon",
+    "credential": "c2VjcmV0",
+}
+STUN = {"urls": ["stun:turn.example.org:3478"]}
+SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credential"]),
+           wire.IceServer(tuple(STUN["urls"])))  # fmt: skip
+
+
 @pytest.mark.parametrize(
     ("message_type", "payload", "expected"),
     [("intent.tool.call", {"call_id": "c-1", "name": "look_toward", "arguments": {"direction": "left"}},
       wire.ToolCallIntent("c-1", "look_toward", {"direction": "left"})),
      ("intent.acknowledge", {}, wire.AcknowledgeIntent()),
      ("intent.sleep", {"reason": "ended"}, wire.SleepIntent()),
-     ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent())],
-    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech"],
+     ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent()),
+     ("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
+                  "wake": {"word": "Richie", "variants": ["Ritchie"], "sensitivity": 0.6,
+                           "model": {"format": "livekit-v2", "sha256": "0f" * 32, "size": 7}}},
+      wire.Welcome("d", "salon", frozenset({"audio.capture"}),
+                   wake=wire.WakeSetting("Richie", ("Ritchie",), 0.6, wire.WakeModel("livekit-v2", "0f" * 32, 7)))),
+     ("intent.wake_word", {"word": "Nestor", "variants": [], "sensitivity": 0.5},
+      wire.WakeWordIntent(wire.WakeSetting("Nestor"))),
+     ("welcome", {"device_id": "d", "room": "salon", "capabilities": [], "ice": [TURN, STUN]},
+      wire.Welcome("d", "salon", frozenset(), ice=SERVERS)),
+     ("intent.ice", {"servers": [TURN, STUN]}, wire.IceIntent(SERVERS)),
+     ("intent.ice", {"servers": []}, wire.IceIntent(()))],
+    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech", "welcome with the household's word",
+         "a new word", "welcome with its ICE servers", "new ICE servers", "no ICE servers any more"],
 )  # fmt: skip
-def test_the_sdk_reads_tool_calls_acknowledgements_and_sleep_reasons_as_the_schema_gives_them(
+def test_the_sdk_reads_intents_and_the_welcome_as_the_schema_gives_them(
     message_type: str, payload: dict[str, Any], expected: object
 ) -> None:
     data = {"type": message_type, "id": "m-1", "at": "2026-12-09T12:00:00+00:00", "payload": payload}
@@ -149,22 +171,24 @@ def test_a_tool_call_off_contract_is_refused() -> None:
 
 
 @pytest.mark.parametrize(
-    ("message_type", "payload", "expected"),
-    [("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
-                  "wake": {"word": "Richie", "variants": ["Ritchie"], "sensitivity": 0.6,
-                           "model": {"format": "livekit-v2", "sha256": "0f" * 32, "size": 7}}},
-      wire.Welcome("d", "salon", frozenset({"audio.capture"}),
-                   wake=wire.WakeSetting("Richie", ("Ritchie",), 0.6, wire.WakeModel("livekit-v2", "0f" * 32, 7)))),
-     ("intent.wake_word", {"word": "Nestor", "variants": [], "sensitivity": 0.5},
-      wire.WakeWordIntent(wire.WakeSetting("Nestor")))],
-    ids=["welcome with the household's word", "a new word"],
+    "servers",
+    [[{"urls": []}], [{"urls": ["http://turn.example.org"]}], [{"urls": ["turn:t"] * 9}],
+     [{"urls": ["turn:t"], "username": "u"}], [{"urls": ["turn:t"], "credential": "c"}],
+     [{"urls": ["turn:t"], "username": 1, "credential": "c"}], ["stun:t"], [STUN] * 5, [{"urls": ["stun:"]}],
+     [{"urls": ["turn:t t"]}], [{"urls": ["turn:" + "t" * 508]}],
+     [{"urls": ["turn:t"], "username": "", "credential": ""}],
+     [{"urls": ["turn:t"], "username": None, "credential": None}], [{"urls": ["turn:t"]}],
+     [{"urls": ["stun:t", "turns:t?transport=tcp"]}], [{"urls": ["stun:t"], "username": "u", "credential": "c"}]],
+    ids=["no address", "not stun or turn", "too many addresses", "a username alone", "a credential alone",
+         "a username not a string", "an address, not a server", "too many servers", "no host", "a space",
+         "an address too long", "empty credentials", "null credentials", "a TURN server without credentials",
+         "a TURN address without credentials", "a STUN server with credentials"],
 )  # fmt: skip
-def test_the_sdk_reads_the_households_word_as_the_schema_gives_it(
-    message_type: str, payload: dict[str, Any], expected: object
-) -> None:
-    data = {"type": message_type, "id": "m-1", "at": "2026-12-08T12:00:00+00:00", "payload": payload}
-    _validator(f"{message_type}.json").validate(data)
-    assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
+def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers: list[dict[str, Any]]) -> None:
+    data = {"type": "intent.ice", "id": "m-1", "at": "2026-12-10T12:00:00+00:00", "payload": {"servers": servers}}
+    assert not _validator("intent.ice.json").is_valid(data)
+    with pytest.raises(ProtocolError):
+        wire.parse(data)
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,8 @@
 """What the satellite does with each message from the core: hand intents to the body (the assistant's
 words to the text display, an update to the updates, media sessions and pictures to the sessions, listening and
-sleeping to the microphone's gate, the household's wake word to its keeper, tool calls to the tools, an acknowledgement
-to the body and the speaker's chime) and acknowledge them, hand the welcome back to the link."""
+sleeping to the microphone's gate, the household's wake word to its keeper, the ICE servers to the next WebRTC
+connections, tool calls to the tools, an acknowledgement to the body and the speaker's chime) and acknowledge them, hand
+the welcome back to the link."""
 
 import json
 import logging
@@ -29,6 +30,7 @@ class Dispatcher:
         media: Media | None = None,
         wake: Callable[[wire.WakeIntent], None] | None = None,
         wake_word: Callable[[wire.WakeSetting], None] | None = None,
+        ice: Callable[[tuple[wire.IceServer, ...]], None] | None = None,
         tool: Callable[[wire.ToolCallIntent], None] | None = None,
         chime: Callable[[], None] | None = None,
     ) -> None:
@@ -39,6 +41,7 @@ class Dispatcher:
         self._media = media
         self._wake = wake
         self._wake_word = wake_word
+        self._ice = ice
         self._tool = tool
         self._chime = chime
 
@@ -76,6 +79,9 @@ class Dispatcher:
             case wire.WakeWordIntent(setting=setting):
                 if self._wake_word is not None:
                     self._wake_word(setting)
+            case wire.IceIntent(servers=servers):
+                if self._ice is not None:
+                    self._ice(servers)
             case wire.ToolCallIntent() as call:
                 if self._tool is not None:
                     self._tool(call)

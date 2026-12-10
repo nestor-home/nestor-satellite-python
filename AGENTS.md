@@ -39,7 +39,9 @@ src/nestor_satellite/
 │                 timed out and answered once
 ├── volume.py     Volume: the device's volume, a gain on all it plays, the built-in `volume` tool, kept with the token
 ├── audio.py      AudioSource / AudioSink ports and doubles (no dependency)
-├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc)
+├── webrtc.py     WebRtcAudio, WebRtcMedia, track adapters: voice and media sessions over WebRTC (aiortc), through the
+│                 ICE servers the core gave last (R1; aiortc uses the first STUN and the first TURN only); the
+│                 voice made again with new ones once the device is at rest (`Satellite`, `VoiceHold.renew`)
 ├── video.py      CameraFeed, CameraTrack, still pictures in JPEG (`video` extra)
 ├── media.py      MediaSessions: rules M1 to M3 of media sessions, the voice stepping aside during a call
 ├── wake.py       WakeGate: rules W1 to W6 of waking, between the microphone and the audio; WakeWord and VoiceActivity

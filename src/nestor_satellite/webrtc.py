@@ -7,20 +7,28 @@ voice comes back to the speaker. The connection lives with the link; the satelli
 Sessions a person opens (`media`): asked by the core on the link, the satellite connects for that session
 (`POST /satellites/{device_id}/media`, its token and the session's id), with the camera's video and, for a call, its
 microphone while it plays what the core sends. It only ever connects out: it listens on no port.
+
+How each connection reaches the core (R1): with exactly the ICE servers the core gave last (`welcome.ice`, then each
+`intent.ice`), none other; without any, directly. A connection keeps the servers it started with, but the voice's: made
+with older servers, it is made again with the latest once the device is at rest (the satellite does). aiortc uses only
+the first STUN and the first TURN server among them (a TURN over UDP or TCP, or TLS over TCP; no STUN over TLS), and
+reads no IPv6 address: such an address is left aside.
 """
 
 import asyncio
 import fractions
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 
 import httpx
 from aiortc import RTCConfiguration, RTCIceServer, RTCPeerConnection, RTCSessionDescription
 from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
+from aiortc.rtcicetransport import parse_stun_turn_uri
 from av import AudioFrame
 
 from nestor_satellite.audio import AudioSink, AudioSource, SilenceSource
 from nestor_satellite.resampling import Resampler, frame
+from nestor_satellite.wire import IceServer
 
 
 class TokenRefused(Exception):
@@ -76,28 +84,25 @@ async def play(track: MediaStreamTrack, sink: AudioSink, *, on_played: Callable[
 class WebRtcAudio:
     """The audio of one device: `connect` holds one peer connection until it fails."""
 
-    def __init__(self, ice_servers: list[str] | None = None) -> None:
-        """`ice_servers` (e.g. `["stun:stun.l.google.com:19302"]`) are only needed beyond the local network."""
-        self._ice = [RTCIceServer(urls=url) for url in ice_servers or []]
-
     async def connect(
         self,
         http: httpx.AsyncClient,
         device_id: str,
         token: str,
         *,
+        ice: Sequence[IceServer],
         source: AudioSource | None,
         sink: AudioSink | None,
         on_played: Callable[[bytes], None] | None = None,
     ) -> None:
-        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `source`: what goes out,
-        started and closed with this connection (silence without one: the core's turn taking expects a stream);
-        `sink`: where the core's voice is played (dropped without one)."""
+        """Offer, then exchange audio until the connection fails (returns) or is cancelled. `ice`: the core's servers;
+        `source`: what goes out, started and closed with this connection (silence without one: the core's turn taking
+        expects a stream); `sink`: where the core's voice is played (dropped without one)."""
         microphone = source or SilenceSource()
         await microphone.start()  # a microphone that cannot open fails before any connection
         peer = None
         try:
-            peer = _Peer(self._ice, lambda track: play(track, sink or _Drain(), on_played=on_played))
+            peer = _Peer(ice, lambda track: play(track, sink or _Drain(), on_played=on_played))
             peer.connection.addTrack(SourceTrack(microphone))
             if not await peer.carry(http, f"/satellites/{device_id}/audio", token, {}, refused={401: TokenRefused}):
                 raise ConnectionError("the audio connection never connected")  # the next try waits longer
@@ -110,9 +115,6 @@ class WebRtcAudio:
 class WebRtcMedia:
     """The connections of the sessions a person opens: `connect` carries one until it ends."""
 
-    def __init__(self, ice_servers: list[str] | None = None) -> None:
-        self._ice = [RTCIceServer(urls=url) for url in ice_servers or []]
-
     async def connect(
         self,
         http: httpx.AsyncClient,
@@ -120,14 +122,15 @@ class WebRtcMedia:
         token: str,
         session: str,
         *,
+        ice: Sequence[IceServer],
         video: MediaStreamTrack | None,
         source: AudioSource | None,
         sink: AudioSink | None,
     ) -> None:
         """Connect for `session` and carry it until the connection fails or closes (returns), or is cancelled.
-        `video`: the camera's track; `source` and `sink` together, for a call: the microphone, opened for this
-        session only, and the speaker the core's audio is played on."""
-        peer = _Peer(self._ice, lambda track: play(track, sink) if track.kind == "audio" and sink is not None else None)
+        `ice`: the core's servers; `video`: the camera's track; `source` and `sink` together, for a call: the
+        microphone, opened for this session only, and the speaker the core's audio is played on."""
+        peer = _Peer(ice, lambda track: play(track, sink) if track.kind == "audio" and sink is not None else None)
         speaking = None  # the call's microphone, once it opened
         try:
             if video is not None:
@@ -144,12 +147,30 @@ class WebRtcMedia:
                 await speaking.close()
 
 
+def _servers(ice: Sequence[IceServer]) -> list[RTCIceServer]:
+    """The core's servers as aiortc takes them (none: not aiortc's defaults). An address aiortc cannot read (an IPv6
+    host) is left aside: aiortc would refuse the whole connection for it."""
+    servers = []
+    for server in ice:
+        if urls := [url for url in server.urls if _readable(url)]:
+            servers.append(RTCIceServer(urls, server.username, server.credential))
+    return servers
+
+
+def _readable(url: str) -> bool:
+    try:
+        parse_stun_turn_uri(url)
+    except ValueError:
+        return False
+    return True
+
+
 class _Peer:
     """One peer connection the device offers to the core: `carry` holds it until it fails or closes, `close` ends it
     and what plays its incoming tracks."""
 
-    def __init__(self, ice: list[RTCIceServer], player: Callable[[MediaStreamTrack], Awaitable[None] | None]) -> None:
-        self.connection = RTCPeerConnection(RTCConfiguration(iceServers=ice))
+    def __init__(self, ice: Sequence[IceServer], player: Callable[[MediaStreamTrack], Awaitable[None] | None]) -> None:
+        self.connection = RTCPeerConnection(RTCConfiguration(iceServers=_servers(ice)))
         self._ended = asyncio.Event()
         self._connected = False
         self._players: set[asyncio.Future[None]] = set()

@@ -57,6 +57,7 @@ from nestor_satellite import (
 
 from .core import Core, Session
 from .room import Hum
+from .turn import Turn
 
 DEVICE = Device("capteur-entree", "esp32", "entree")
 URI = "nestor+https://nestor.example.org/proxy/?code=K7QF-2M9X"
@@ -452,8 +453,45 @@ async def test_a_microphone_that_cannot_open_leaves_no_connection_behind(monkeyp
     monkeypatch.setattr(webrtc, "RTCPeerConnection", lambda *args, **kwargs: peers.append(args) or None)
     async with httpx.AsyncClient(base_url="http://core") as http:
         with pytest.raises(OSError, match="busy"):
-            await webrtc.WebRtcAudio().connect(http, "enceinte", "nst1_x", source=Refused(), sink=None)
+            await webrtc.WebRtcAudio().connect(http, "enceinte", "nst1_x", ice=(), source=Refused(), sink=None)
     assert not peers, "no peer connection is opened for a microphone that failed"
+
+
+async def test_the_voice_takes_the_cores_new_servers_once_at_rest_never_while_awake(tmp_path: Path) -> None:
+    """R1: the voice through the welcome's servers, even with an address aiortc cannot read among them; given new ones
+    while awake, it keeps its connection until it sleeps, then offers again through them; given new ones at rest, it
+    offers again at once."""
+    async with Turn({"1:enceinte": "first", "2:enceinte": "second", "3:enceinte": "third"}).serving() as turn:
+        relay = f"turn:127.0.0.1:{turn.port}?transport=udp"
+        unread = "turn:[::1]:3478"  # IPv6: left aside, not the servers with it
+
+        def servers(username: str, credential: str) -> list[dict[str, Any]]:
+            return [{"urls": [unread, relay], "username": username, "credential": credential}]
+
+        async with Core(voice=True, ice=servers("1:enceinte", "first")).serving() as core:
+            assert core.voice is not None
+            device = linked(core, tmp_path, await core.enrollment([AUDIO_CAPTURE, AUDIO_PLAYBACK]),
+                            source=SilenceSource(), sink=RecordingSink(), display=Screen())  # fmt: skip
+            async with running(device):
+                link = await core.next_link()
+                first = await core.voice.next()
+                assert turn.authenticated == ["1:enceinte"], "through the welcome's server"
+                await first.frames("audio", 1)  # up: the device can wake
+                assert device.wake()
+                await link.send_raw("intent.ice", {"servers": servers("2:enceinte", "second")}, "ice-1")
+                assert (await link.next_of("ack"))["payload"] == {"of": "ice-1"}
+                await asyncio.sleep(0.3)
+                assert first.connection.connectionState == "connected", "awake: never during a conversation"
+                await link.send(server.SleepIntent(reason=SleepReason.ENDED), id="sleep-1")
+                second = await core.voice.next()
+                await first.ended()
+                assert turn.authenticated == ["1:enceinte", "2:enceinte"], "asleep: through the new servers"
+                await second.frames("audio", 1)
+                await link.send_raw("intent.ice", {"servers": servers("3:enceinte", "third")}, "ice-2")
+                await core.voice.next()
+                await second.ended()
+                assert turn.authenticated[-1] == "3:enceinte", "at rest: through the newest at once"
+                assert core.audio_offers == 3
 
 
 # Waking (W1 to W5) through the satellite: what reaches the core's audio, the link's messages, what the body is shown.

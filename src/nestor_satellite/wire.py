@@ -2,9 +2,9 @@
 
 The satellite sends `hello` first (its manifest and token), then `ack`s, observations (`observation.wake`,
 `observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result` included), typed text,
-`update.status` and `media.snapshot`; the core sends `welcome` (with the household's wake word) and `intent.*`
-(`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.tool.call` and `intent.acknowledge`
-included). A message type this SDK does not know is ignored, so a newer core
+`update.status` and `media.snapshot`; the core sends `welcome` (with the household's wake word and the ICE servers that
+reach it) and `intent.*` (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.ice`,
+`intent.tool.call` and `intent.acknowledge` included). A message type this SDK does not know is ignored, so a newer core
 does not break an older driver; a known type with an invalid payload is a `ProtocolError`.
 """
 
@@ -29,6 +29,10 @@ VARIANTS_MAX = 10  # other spellings of the household's wake word
 CALL_ID_MAX = 64  # characters of a tool call's id
 OUTPUT_MAX = 8000  # characters of what a tool gives the model
 TOOL_ERROR_MAX = 500  # characters of why a tool failed
+ICE_SERVERS_MAX = 4  # ICE servers the core gives at once
+ICE_URLS_MAX = 8  # addresses of one ICE server
+ICE_TEXT_MAX = 512  # characters of an ICE server's address, username or credential
+_ICE_URL = re.compile(r"(stun|stuns|turn|turns):\S+")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _FORMAT = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 
@@ -148,12 +152,23 @@ class WakeSetting:
 
 
 @dataclass(frozen=True, slots=True)
+class IceServer:
+    """A STUN or TURN server that reaches the core (W3C `RTCIceServer`): a TURN server comes with the `username` and
+    `credential` the core made for this device, a STUN server without."""
+
+    urls: tuple[str, ...]
+    username: str | None = None
+    credential: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Welcome:
     device_id: str
     room: str
     capabilities: frozenset[str]  # what the household allowed, among what was declared
     voice: bool = True  # the core talks with it: its audio offers a voice (A1); else audio serves calls only
     wake: WakeSetting | None = None  # given when the device may capture audio
+    ice: tuple[IceServer, ...] = ()  # how WebRTC reaches the core (R1); none: directly
 
 
 @dataclass(frozen=True, slots=True)
@@ -202,6 +217,13 @@ class WakeWordIntent:
     """The household's wake word, or its model, changed (W7)."""
 
     setting: WakeSetting
+
+
+@dataclass(frozen=True, slots=True)
+class IceIntent:
+    """The ICE servers to reach the core with from now on (R1): fresh credentials, or other servers."""
+
+    servers: tuple[IceServer, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -255,6 +277,7 @@ type Intent = (
     | MediaIntent
     | WakeIntent
     | WakeWordIntent
+    | IceIntent
     | ToolCallIntent
     | AcknowledgeIntent
 )
@@ -281,7 +304,8 @@ def parse(data: Any) -> Received:
                     raise ValueError("expected a boolean voice")
                 capabilities = frozenset(payload["capabilities"])
                 wake = _wake(payload["wake"]) if "wake" in payload else None  # absent when not given, never null
-                message = Welcome(str(payload["device_id"]), str(payload["room"]), capabilities, voice, wake)
+                ice = _ice(payload["ice"]) if "ice" in payload else ()
+                message = Welcome(str(payload["device_id"]), str(payload["room"]), capabilities, voice, wake, ice)
             case "intent.behavior":
                 message = BehaviorIntent(Behavior(payload["behavior"]))
             case "intent.expression":
@@ -317,6 +341,8 @@ def parse(data: Any) -> Received:
                 message = SleepIntent()
             case "intent.wake_word":
                 message = WakeWordIntent(_wake(payload))
+            case "intent.ice":
+                message = IceIntent(_ice(payload["servers"]))
             case "intent.tool.call":
                 call_id, name, arguments = payload["call_id"], payload["name"], payload["arguments"]
                 if not isinstance(call_id, str) or not 0 < len(call_id) <= CALL_ID_MAX:
@@ -356,6 +382,33 @@ def _wake(value: Any) -> WakeSetting:
     if isinstance(size, bool) or not isinstance(size, int) or size < 1:
         raise ValueError("expected a model's size, a positive integer")
     return WakeSetting(word, tuple(variants), float(sensitivity), WakeModel(model_format, sha256, size))
+
+
+def _ice(value: Any) -> tuple[IceServer, ...]:
+    if not isinstance(value, list):
+        raise ValueError("expected a list of ICE servers")
+    if len(value) > ICE_SERVERS_MAX:
+        raise ValueError(f"expected at most {ICE_SERVERS_MAX} ICE servers")
+    return tuple(_ice_server(server) for server in value)
+
+
+def _ice_server(value: Any) -> IceServer:
+    urls = value["urls"]
+    if not isinstance(urls, list) or not 0 < len(urls) <= ICE_URLS_MAX:
+        raise ValueError(f"expected 1 to {ICE_URLS_MAX} addresses of an ICE server")
+    if not all(_ice_text(url) and _ICE_URL.fullmatch(url) for url in urls):
+        raise ValueError("expected stun:, stuns:, turn: or turns: addresses")
+    given = {"username", "credential"} & value.keys()  # absent and never null
+    if any(url.startswith(("turn:", "turns:")) for url in urls):
+        if not (_ice_text(value.get("username")) and _ice_text(value.get("credential"))):
+            raise ValueError("expected a username and a credential with a TURN server")
+    elif given:
+        raise ValueError("expected no username nor credential with a STUN server")
+    return IceServer(tuple(urls), value.get("username"), value.get("credential"))
+
+
+def _ice_text(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= ICE_TEXT_MAX
 
 
 def _word(value: Any) -> bool:
