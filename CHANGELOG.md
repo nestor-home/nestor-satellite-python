@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.11.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.10.0...v0.11.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* reach the core through the ICE servers it gives ([#88](https://github.com/nestor-home/nestor-satellite-python/issues/88))
+
+### Features
+
+* reach the core through the ICE servers it gives ([#88](https://github.com/nestor-home/nestor-satellite-python/issues/88)) ([0945d8a](https://github.com/nestor-home/nestor-satellite-python/commit/0945d8ab56f60e9488fe3ef373843368652ce96e))
+
 ## [0.10.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.9.1...v0.10.0) (2026-12-09)
 
 
