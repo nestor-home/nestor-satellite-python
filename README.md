@@ -156,8 +156,8 @@ it is. Nestor also tells the device, without a word, what became of a turn: `Bod
 `Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
 action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
 will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising
-chime, two low notes going down; whole, between two frames of Nestor's voice, never over a call or what the device says
-by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command line leaves out
+chime, two low notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a
+call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command line leaves out
 `HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK declares
 `device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and Nestor sends
 acknowledgements only to a device allowed it.

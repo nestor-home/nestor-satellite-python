@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from nestor_satellite.volume import Volume
 
 FRAME_S = 0.02
+AHEAD_S = 0.1  # how far ahead of real time a sound of the device's own is written: a stop is heard at once
 
 
 class AudioSource(ABC):
@@ -53,33 +54,46 @@ class AudioSink(ABC):
 
 class Playback(AudioSink):
     """The speaker's one way in, for everything played on it (the core's voice, a call, the recorded voice, a cue):
-    one write at a time, so a sound inserted between two frames is played whole, never cut into another's audio; and
-    everything at the device's `volume`."""
+    one write at a time, and everything at the device's `volume`. A cue plays between two frames of whatever plays,
+    never cut into another's audio, until its end or the next cue, which cuts it."""
 
     def __init__(self, sink: AudioSink, volume: "Volume") -> None:
         self.sample_rate = sink.sample_rate
         self._sink, self._volume = sink, volume
-        self._lock = asyncio.Lock()  # held for one write, never for a whole stream
-        self._inserted: set[asyncio.Task[None]] = set()
+        self._lock = asyncio.Lock()  # held for one write or one cue, never for a whole stream
+        self._cue: asyncio.Task[None] | None = None
 
     async def start(self) -> None:
         await self._sink.start()
 
     async def close(self) -> None:
-        for task in self._inserted:
-            task.cancel()
-        await asyncio.gather(*self._inserted, return_exceptions=True)
+        if self._cue is not None:
+            self._cue.cancel()
+            await asyncio.gather(self._cue, return_exceptions=True)
         await self._sink.close()
 
     async def write(self, pcm: bytes) -> None:
         async with self._lock:
             await self._sink.write(self._volume.apply(pcm))
 
-    def insert(self, pcm: bytes) -> None:
-        """Play `pcm` whole, between two frames of whatever is playing; returns at once."""
-        task = asyncio.get_running_loop().create_task(self.write(pcm))
-        self._inserted.add(task)
-        task.add_done_callback(self._inserted.discard)
+    def cue(self, pcm: bytes) -> None:
+        """Play the short sound `pcm` between two frames of whatever is playing, cutting the cue before it if that one
+        still sounds; returns at once."""
+        if self._cue is not None:
+            self._cue.cancel()
+        self._cue = asyncio.get_running_loop().create_task(self._play(pcm))
+
+    async def _play(self, pcm: bytes) -> None:
+        """A cue in 20 ms pieces, no more than `AHEAD_S` ahead of real time: cancelled, the rest is never heard."""
+        loop = asyncio.get_running_loop()
+        piece = int(self.sample_rate * FRAME_S) * 2
+        async with self._lock:
+            started = loop.time()
+            for at in range(0, len(pcm), piece):
+                ahead = started + at / 2 / self.sample_rate - loop.time()
+                if ahead > AHEAD_S:
+                    await asyncio.sleep(ahead - AHEAD_S)
+                await self._sink.write(self._volume.apply(pcm[at : at + piece]))
 
 
 class SilenceSource(AudioSource):

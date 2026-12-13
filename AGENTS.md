@@ -113,9 +113,9 @@ tests/            behaviour tests, including the server's black-box conformance 
    ended, an exception turned into its `error`, a call the household did not allow answered with an error. Calls end
    with the link. `jsonschema` is imported only once a tool is declared.
 15. **One way into the speaker** (`audio.Playback`): the core's voice, calls, the recorded voice and the
-   acknowledgements' sounds all write through it, one write at a time, at the device's volume. A sound is inserted whole
-   between two frames, and skipped while the recorded voice speaks or a call is open. The same rule in the TypeScript
-   and Rust SDKs.
+   acknowledgements' sounds all write through it, one write at a time, at the device's volume. A cue plays between two
+   frames, whole unless the next cue cuts it, and is skipped while the recorded voice speaks (its words are never cut)
+   or a call is open. The same rule in the TypeScript and Rust SDKs.
 16. **The volume is the SDK's.** A device with a speaker declares the built-in tool `volume` itself (an application
    tool of that name is refused); its name, description, schema, step (15), clamping (0 to 100), errors and output
    text, its linear gain (`sample * level / 100`) and its place in the state file (`"volume"`, written only when not

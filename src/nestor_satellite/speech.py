@@ -20,7 +20,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-from nestor_satellite.audio import FRAME_S, AudioSink
+from nestor_satellite.audio import AHEAD_S, FRAME_S, AudioSink
 from nestor_satellite.i18n import DEFAULT, Messages
 from nestor_satellite.resampling import Resampler
 
@@ -29,7 +29,6 @@ SENTENCES = ("core-unreachable-spoken",)  # said whole, each from one clip
 SOUNDS = ("heard", "done", "failed")  # `intent.acknowledge`'s meanings, the same in every language: scripts/voice.py
 SLOT = "\x00"  # where the digits go, when the sentence is cut into clips
 _STRIP = ".,;:!?…⁨⁩"  # around a piece of text: punctuation and Fluent's isolation marks
-AHEAD_S = 0.1  # how much audio the sink holds ahead of real time: a stop is heard at once
 
 
 @dataclass(frozen=True, slots=True)

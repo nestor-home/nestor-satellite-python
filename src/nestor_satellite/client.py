@@ -395,12 +395,12 @@ class Satellite:
 
     def _cue(self, meaning: Meaning) -> None:
         """`intent.acknowledge`'s sound for `meaning`, one of `cues`, on a speaker the household allowed: between two
-        frames of the core's voice, never over what the recorded voice says or a call."""
+        frames of the core's voice, cutting the cue before it; never over what the recorded voice says or a call."""
         if self._sink is None or meaning not in self._cues or not self._allows(AUDIO_PLAYBACK):
             return
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
-        self._sink.insert(_sound(meaning, self._sink.sample_rate))
+        self._sink.cue(_sound(meaning, self._sink.sample_rate))
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
