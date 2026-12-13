@@ -1,8 +1,9 @@
 """Record the clips the SDKs play to say a device code, and the sentences they say by themselves
-(`src/nestor_satellite/voice/`), with Kokoro; and make the sounds of `speech.SOUNDS` (the chime of
+(`src/nestor_satellite/voice/`), with Kokoro; and make the sounds of `speech.SOUNDS` (one for each meaning of
 `intent.acknowledge`), synthesised here.
 
-    uv run --with kokoro-onnx==0.6.1 python scripts/voice.py
+    uv run --with kokoro-onnx==0.6.1 python scripts/voice.py   # the clips and the sounds
+    uv run python scripts/voice.py --sounds                    # the sounds only, the clips kept
 
 For each language: the ten digits, each piece of text of the catalogue's `device-code-spoken`
 around the digits, and each sentence of `speech.SENTENCES`. Run it again after changing them, then
@@ -16,19 +17,22 @@ from data under research or non-commercial licences. `scripts/voice_bench.py` me
 import hashlib
 import json
 import shutil
+import sys
 import tempfile
 import unicodedata
 import urllib.request
 import wave
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import espeakng_loader
 import numpy as np
 from av import AudioFrame, AudioResampler
-from kokoro_onnx import EspeakConfig, Kokoro
 
 from nestor_satellite.i18n import LANGUAGES, Messages
 from nestor_satellite.speech import SENTENCES, SOUNDS, key, pieces
+
+if TYPE_CHECKING:
+    from kokoro_onnx import Kokoro
 
 OUT = Path(__file__).parent.parent / "src" / "nestor_satellite" / "voice"
 CACHE = Path.home() / ".cache" / "nestor-satellite-voice"
@@ -61,7 +65,7 @@ def model() -> dict[str, Path]:
     return paths
 
 
-def say(kokoro: Kokoro, lang: str, text: str) -> bytes:
+def say(kokoro: "Kokoro", lang: str, text: str) -> bytes:
     voice, language = VOICES[lang]
     samples, rate = kokoro.create(text, voice=voice, lang=language)
     audio = (np.clip(samples, -1, 1) * 32767).astype(np.int16)
@@ -86,19 +90,36 @@ def write(path: Path, pcm: bytes) -> None:
         clip.writeframes(pcm)
 
 
-def acknowledge() -> bytes:
-    """Two soft bell notes going up a fifth (A5, then E6), each fading out: short, and never mistaken for speech."""
-    time = np.arange(int(RATE * 0.22)) / RATE
-    chime = np.zeros_like(time)
-    for start, pitch in ((0.0, 880.0), (0.07, 1318.5)):
+def bells(
+    length_s: float, notes: tuple[tuple[float, float], ...], *, decay_s: float, attack_s: float, peak: float
+) -> bytes:
+    """Bell notes (`start` in seconds, `pitch` in Hz), each fading out, at `peak` of full scale."""
+    time = np.arange(int(RATE * length_s)) / RATE
+    sound = np.zeros_like(time)
+    for start, pitch in notes:
         t = np.clip(time - start, 0, None)
         bell = np.sin(2 * np.pi * pitch * t) + 0.25 * np.sin(2 * np.pi * 2 * pitch * t)
-        envelope = np.where(time >= start, np.exp(-t / 0.045) * np.minimum(t / 0.004, 1), 0)
-        chime += bell * envelope
-    return (chime * (0.5 * 32767 / np.abs(chime).max())).astype(np.int16).tobytes()
+        envelope = np.where(time >= start, np.exp(-t / decay_s) * np.minimum(t / attack_s, 1), 0)
+        sound += bell * envelope
+    return (sound * (peak * 32767 / np.abs(sound).max())).astype(np.int16).tobytes()
 
 
-SYNTHESISED = {"acknowledge": acknowledge}
+def heard() -> bytes:
+    """One soft note (D5), gently attacked and quickly gone: the assistant is at work, quieter than the others."""
+    return bells(0.16, ((0.0, 587.33),), decay_s=0.04, attack_s=0.015, peak=0.3)
+
+
+def done() -> bytes:
+    """Two soft bell notes going up a fifth (A5, then E6), each fading out: short, and never mistaken for speech."""
+    return bells(0.22, ((0.0, 880.0), (0.07, 1318.5)), decay_s=0.045, attack_s=0.004, peak=0.5)
+
+
+def failed() -> bytes:
+    """Two low notes going down a major third (E4, then C4), fading slower: clearly not `done`, and still short."""
+    return bells(0.3, ((0.0, 329.63), (0.1, 261.63)), decay_s=0.06, attack_s=0.004, peak=0.5)
+
+
+SYNTHESISED = {"heard": heard, "done": done, "failed": failed}
 
 
 def name(text: str) -> str:
@@ -106,7 +127,11 @@ def name(text: str) -> str:
     return "-".join("".join(c if c.isalnum() else " " for c in ascii_text.lower()).split())
 
 
-def main() -> None:
+def record() -> dict[str, dict[str, str]]:
+    """Every clip of every language, recorded again in an emptied `voice/`: the clips of each language by their text."""
+    import espeakng_loader
+    from kokoro_onnx import EspeakConfig, Kokoro
+
     paths = model()
     # espeak-ng ignores a data folder whose path is long (as in a virtual environment): give it a short one.
     with tempfile.TemporaryDirectory(prefix="esp") as short:
@@ -126,6 +151,17 @@ def main() -> None:
                 clips[text] = f"{lang}/{name(text)}.wav"
                 write(OUT / clips[text], say(kokoro, lang, spoken))
             languages[lang] = clips
+    return languages
+
+
+def main() -> None:
+    if sys.argv[1:] == ["--sounds"]:
+        kept = json.loads((OUT / "index.json").read_text("utf-8"))
+        for path in kept["sounds"].values():
+            (OUT / path).unlink(missing_ok=True)
+        languages = kept["languages"]
+    else:
+        languages = record()
     sounds = {sound: f"{sound}.wav" for sound in SOUNDS}
     for sound, path in sounds.items():
         write(OUT / path, SYNTHESISED[sound]())
@@ -148,8 +184,9 @@ The clips are shared under the Creative Commons Attribution 4.0 International li
 (https://creativecommons.org/licenses/by/4.0/). Attribution: "Voice: Kokoro-82M (hexgrad),
 French voice trained on the SIWIS French Speech Synthesis Database (Honnet et al., 2017)."
 
-acknowledge.wav, the chime played when a quick action succeeded, is synthesised by the same script
-(two sine notes, no recording) and dedicated to the public domain under CC0 1.0
+heard.wav, done.wav and failed.wav, the sounds played when Nestor acknowledges a turn (heard, a quick
+action done, no answer), are synthesised by the same script (sine notes, no recording) and dedicated to
+the public domain under CC0 1.0
 (https://creativecommons.org/publicdomain/zero/1.0/).
 """
 

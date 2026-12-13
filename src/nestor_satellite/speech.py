@@ -1,6 +1,6 @@
 """What the SDK says aloud by itself, offline, from short recorded clips played through the speaker: the device code
-(`device_code.speech`), the sentences of `SENTENCES` (Nestor cannot be reached), and the sounds of `SOUNDS` (the
-chime of `intent.acknowledge`).
+(`device_code.speech`), the sentences of `SENTENCES` (Nestor cannot be reached), and the sounds of `SOUNDS` (one for
+each meaning of `intent.acknowledge`).
 
 The code's sentence is the catalogue's `device-code-spoken`. Formatted with a placeholder for the digits, it
 splits into pieces of text and digit slots: each piece of text, and each digit, has a clip recorded
@@ -26,7 +26,7 @@ from nestor_satellite.resampling import Resampler
 
 MESSAGE = "device-code-spoken"
 SENTENCES = ("core-unreachable-spoken",)  # said whole, each from one clip
-SOUNDS = ("acknowledge",)  # the same in every language, made by scripts/voice.py
+SOUNDS = ("heard", "done", "failed")  # `intent.acknowledge`'s meanings, the same in every language: scripts/voice.py
 SLOT = "\x00"  # where the digits go, when the sentence is cut into clips
 _STRIP = ".,;:!?…⁨⁩"  # around a piece of text: punctuation and Fluent's isolation marks
 AHEAD_S = 0.1  # how much audio the sink holds ahead of real time: a stop is heard at once

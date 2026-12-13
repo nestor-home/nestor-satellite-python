@@ -1,7 +1,7 @@
 """What the satellite does with each message from the core: hand intents to the body (the assistant's
 words to the text display, an update to the updates, media sessions and pictures to the sessions, listening and
 sleeping to the microphone's gate, the household's wake word to its keeper, the ICE servers to the next WebRTC
-connections, tool calls to the tools, an acknowledgement to the body and the speaker's chime) and acknowledge them, hand
+connections, tool calls to the tools, an acknowledgement to the body and the speaker's cue) and acknowledge them, hand
 the welcome back to the link."""
 
 import json
@@ -11,7 +11,7 @@ from typing import Any
 
 from nestor_satellite import wire
 from nestor_satellite.body import Body
-from nestor_satellite.protocol import ProtocolError
+from nestor_satellite.protocol import Meaning, ProtocolError
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ class Dispatcher:
         wake_word: Callable[[wire.WakeSetting], None] | None = None,
         ice: Callable[[tuple[wire.IceServer, ...]], None] | None = None,
         tool: Callable[[wire.ToolCallIntent], None] | None = None,
-        chime: Callable[[], None] | None = None,
+        cue: Callable[[Meaning], None] | None = None,
     ) -> None:
         self.body = body
         self._reply = reply
@@ -43,7 +43,7 @@ class Dispatcher:
         self._wake_word = wake_word
         self._ice = ice
         self._tool = tool
-        self._chime = chime
+        self._cue = cue
 
     def handle(self, raw: str | bytes) -> wire.Welcome | None:
         """Carry out one message; the welcome is returned, everything else is handled here."""
@@ -85,10 +85,10 @@ class Dispatcher:
             case wire.ToolCallIntent() as call:
                 if self._tool is not None:
                     self._tool(call)
-            case wire.AcknowledgeIntent():
-                self.body.acknowledge()
-                if self._chime is not None:
-                    self._chime()
+            case wire.AcknowledgeIntent(meaning=meaning):
+                self.body.acknowledge(meaning)
+                if self._cue is not None:
+                    self._cue(meaning)
             case _:  # the last intent: a beat
                 self.body.beat()
         self._reply(wire.ack(received.id))

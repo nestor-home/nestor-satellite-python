@@ -52,7 +52,7 @@ class AudioSink(ABC):
 
 
 class Playback(AudioSink):
-    """The speaker's one way in, for everything played on it (the core's voice, a call, the recorded voice, a chime):
+    """The speaker's one way in, for everything played on it (the core's voice, a call, the recorded voice, a cue):
     one write at a time, so a sound inserted between two frames is played whole, never cut into another's audio; and
     everything at the device's `volume`."""
 
