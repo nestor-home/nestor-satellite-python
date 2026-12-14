@@ -20,7 +20,7 @@ from functools import cache
 from importlib.resources import files
 from typing import Any
 
-from nestor_satellite.audio import AHEAD_S, FRAME_S, AudioSink
+from nestor_satellite.audio import AudioSink, paced
 from nestor_satellite.i18n import DEFAULT, Messages
 from nestor_satellite.resampling import Resampler
 
@@ -123,18 +123,11 @@ class RecordedVoice:
 
     async def _play(self, steps: list[Step]) -> None:
         rate = self._sink.sample_rate
-        chunk = int(rate * FRAME_S) * 2
-        loop = asyncio.get_running_loop()
-        started, played = loop.time(), 0
-        for step in steps:
-            pcm = _clip(self._clips[step.text], rate) if isinstance(step, Clip) else bytes(rate * step.ms // 1000 * 2)
-            for start in range(0, len(pcm), chunk):
-                piece = pcm[start : start + chunk]
-                ahead = started + played / rate - loop.time()
-                if ahead > AHEAD_S:
-                    await self._sleep(ahead - AHEAD_S)
-                await self._sink.write(piece)
-                played += len(piece) // 2
+        sounds = (
+            _clip(self._clips[step.text], rate) if isinstance(step, Clip) else bytes(rate * step.ms // 1000 * 2)
+            for step in steps
+        )
+        await paced(self._sink.write, sounds, rate, sleep=self._sleep)
 
 
 def sound(name: str, rate: int) -> bytes:

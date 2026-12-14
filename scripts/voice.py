@@ -14,10 +14,10 @@ measured first and set aside: its French voices are either unintelligible (fr_FR
 from data under research or non-commercial licences. `scripts/voice_bench.py` measures the clips.
 """
 
+import argparse
 import hashlib
 import json
 import shutil
-import sys
 import tempfile
 import unicodedata
 import urllib.request
@@ -155,7 +155,9 @@ def record() -> dict[str, dict[str, str]]:
 
 
 def main() -> None:
-    if sys.argv[1:] == ["--sounds"]:
+    parser = argparse.ArgumentParser(description="Record voice/ and make its sounds.")
+    parser.add_argument("--sounds", action="store_true", help="make the sounds again, the clips kept")
+    if parser.parse_args().sounds:
         kept = json.loads((OUT / "index.json").read_text("utf-8"))
         for path in kept["sounds"].values():
             (OUT / path).unlink(missing_ok=True)

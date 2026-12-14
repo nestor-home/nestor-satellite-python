@@ -157,10 +157,10 @@ it is. Nestor also tells the device, without a word, what became of a turn: `Bod
 action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
 will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising
 chime, two low notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a
-call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command line leaves out
-`HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK declares
-`device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and Nestor sends
-acknowledgements only to a device allowed it.
+call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command
+line leaves out `HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK
+declares `device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and
+Nestor sends acknowledgements only to a device allowed it.
 
 A device can offer tools to the assistant: Nestor gives them to the model in the conversations that go through the
 device, as `device_<name>`, with the risk it declares.
@@ -190,8 +190,9 @@ still running at 9 s is cancelled, and the device stays busy (`Use.TOOL`) until 
 
 A device with a speaker also offers the built-in tool `volume` (risk `write`): the model turns the sound up or down by
 15, or sets it from 0 to 100. It is a software gain on everything the device plays (Nestor's voice, calls, the
-acknowledgements' sounds, the recorded voice), 0 is silence and 100, the default, leaves the sound unchanged. The level is kept in the state
-file next to the token, so a restart keeps it. The application reads and changes the same level, e.g. from buttons:
+acknowledgements' sounds, the recorded voice), 0 is silence and 100, the default, leaves the sound unchanged. The level
+is kept in the state file next to the token, so a restart keeps it. The application reads and changes the same level,
+e.g. from buttons:
 
 ```python
 satellite.volume.level  # 0 to 100

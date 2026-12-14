@@ -8,7 +8,7 @@ from importlib.resources import files
 import pytest
 
 from nestor_satellite import Meaning, speech
-from nestor_satellite.audio import RecordingSink
+from nestor_satellite.audio import AHEAD_S, RecordingSink
 from nestor_satellite.i18n import LANGUAGES, Messages
 from nestor_satellite.speech import Clip, Pause, RecordedVoice, announcement, key, pieces
 
@@ -135,7 +135,7 @@ async def test_it_plays_in_real_time_and_stops_at_once() -> None:
 
     assert len(sink.played) == played, "nothing is played once stopped"
     assert played > 0, "it played meanwhile"
-    assert max(sink.ahead) <= speech.AHEAD_S + 0.03, "the speaker never holds more than a moment of audio"
+    assert max(sink.ahead) <= AHEAD_S + 0.03, "the speaker never holds more than a moment of audio"
 
 
 async def test_a_new_code_replaces_the_one_being_said() -> None:

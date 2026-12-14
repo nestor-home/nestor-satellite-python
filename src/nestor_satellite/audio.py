@@ -9,6 +9,7 @@ here serve tests and devices without one or the other. They travel over WebRTC
 import asyncio
 import time
 from abc import ABC, abstractmethod
+from collections.abc import Awaitable, Callable, Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -84,16 +85,30 @@ class Playback(AudioSink):
         self._cue = asyncio.get_running_loop().create_task(self._play(pcm))
 
     async def _play(self, pcm: bytes) -> None:
-        """A cue in 20 ms pieces, no more than `AHEAD_S` ahead of real time: cancelled, the rest is never heard."""
-        loop = asyncio.get_running_loop()
-        piece = int(self.sample_rate * FRAME_S) * 2
         async with self._lock:
-            started = loop.time()
-            for at in range(0, len(pcm), piece):
-                ahead = started + at / 2 / self.sample_rate - loop.time()
-                if ahead > AHEAD_S:
-                    await asyncio.sleep(ahead - AHEAD_S)
-                await self._sink.write(self._volume.apply(pcm[at : at + piece]))
+            await paced(lambda piece: self._sink.write(self._volume.apply(piece)), (pcm,), self.sample_rate)
+
+
+async def paced(
+    write: Callable[[bytes], Awaitable[None]],
+    sounds: Iterable[bytes],
+    rate: int,
+    *,
+    sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+) -> None:
+    """Write `sounds` (16-bit mono PCM at `rate`, one after the other) in 20 ms pieces, no more than `AHEAD_S` ahead of
+    real time: cancelled, the rest is never heard."""
+    loop = asyncio.get_running_loop()
+    size = int(rate * FRAME_S) * 2
+    started, played = loop.time(), 0
+    for pcm in sounds:
+        for at in range(0, len(pcm), size):
+            piece = pcm[at : at + size]
+            ahead = started + played / rate - loop.time()
+            if ahead > AHEAD_S:
+                await sleep(ahead - AHEAD_S)
+            await write(piece)
+            played += len(piece) // 2
 
 
 class SilenceSource(AudioSource):
