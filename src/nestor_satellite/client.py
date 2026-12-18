@@ -16,7 +16,7 @@ from what was given too: `text_display` declares `text.display`, `text_input` de
 a `source` `audio.capture` and a `sink` `audio.playback`, a `vad` `audio.speech_activity`, an `updater`
 `device.update`, a `camera` `video.capture`, `on_media` `media.indicator`, `tools` or a `sink` `device.tools` (a
 speaker offers the built-in `volume` tool, see `nestor_satellite.volume`), and a `sink` or `expression.emotion`
-`device.acknowledge` (a chime or a nod for `intent.acknowledge`). Audio
+`device.acknowledge` (a short sound or a gesture for what `intent.acknowledge` means). Audio
 travels over WebRTC (`nestor_satellite.webrtc`, the `voice` extra), offered once the link is welcomed with audio
 allowed by a core that talks (`welcome.voice`). The microphone goes out only while the device is awake, from the
 household's wake word heard by its `wake` engines or `wake()` to the core's `intent.sleep` (`nestor_satellite.wake`);
@@ -76,6 +76,7 @@ from nestor_satellite.protocol import (
     VIDEO_CAPTURE,
     Capability,
     Manifest,
+    Meaning,
     PairingMethod,
     ProtocolError,
 )
@@ -129,6 +130,7 @@ class Satellite:
         text_input: bool = False,
         source: AudioSource | None = None,
         sink: AudioSink | None = None,
+        cues: Iterable[Meaning] = tuple(Meaning),
         wake: WakeEngines | None = None,
         wake_word: WakeSpec | None = None,
         vad: VoiceActivity | None = None,
@@ -155,6 +157,8 @@ class Satellite:
         `source`, `sink`: the microphone and the speaker (`audio.capture`, `audio.playback`), over WebRTC:
         they need `pip install nestor-satellite[voice]`. Every WebRTC connection reaches the core through the ICE
         servers the core gives (R1), never servers of the device's own.
+        `cues`: what the `sink` plays a short sound for when the core acknowledges a turn (`intent.acknowledge`): all
+        meanings by default; leave `Meaning.HEARD` out for a device that stays silent while the assistant works.
         The microphone goes to the core only while the device is awake: from the household's wake word heard on the
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
@@ -211,6 +215,7 @@ class Satellite:
         """The device's volume, 0 to 100, with a `sink`: the assistant's `volume` tool and the application (`level`,
         `set`, e.g. from buttons) change the same level, kept across restarts."""
         self._sink: Playback | None = None  # one way in for everything it plays
+        self._cues = frozenset(cues)
         offered = tools or Tools()
         if sink is not None:
             keep = functools.partial(tokens.keep_volume, self.core, device)
@@ -388,14 +393,14 @@ class Satellite:
         if not uses:
             self._renew()
 
-    def _chime(self) -> None:
-        """`intent.acknowledge`, on a speaker the household allowed: between two frames of the core's voice, never over
-        what the recorded voice says or a call."""
-        if self._sink is None or not self._allows(AUDIO_PLAYBACK):
+    def _cue(self, meaning: Meaning) -> None:
+        """`intent.acknowledge`'s sound for `meaning`, one of `cues`, on a speaker the household allowed: between two
+        frames of the core's voice, cutting the cue before it; never over what the recorded voice says or a call."""
+        if self._sink is None or meaning not in self._cues or not self._allows(AUDIO_PLAYBACK):
             return
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
-        self._sink.insert(_sound("acknowledge", self._sink.sample_rate))
+        self._sink.cue(_sound(meaning, self._sink.sample_rate))
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
@@ -503,7 +508,7 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, ice=ice, tool=tool, chime=self._chime)  # fmt: skip
+                                wake_word=wake_word, ice=ice, tool=tool, cue=self._cue)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)

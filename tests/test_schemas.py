@@ -8,6 +8,7 @@ import pytest
 from jsonschema import Draft202012Validator
 from nestor.modules.behavior import Behavior as ServerBehavior
 from nestor.modules.behavior import Expression as ServerExpression
+from nestor.modules.satellites import Meaning as ServerMeaning
 from nestor.modules.satellites import SleepReason
 from nestor.modules.satellites import wire as server
 from referencing import Registry, Resource
@@ -21,6 +22,7 @@ from nestor_satellite import (
     Device,
     Expression,
     Manifest,
+    Meaning,
     PairingMethod,
     ProtocolError,
     Risk,
@@ -139,7 +141,7 @@ SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credentia
     ("message_type", "payload", "expected"),
     [("intent.tool.call", {"call_id": "c-1", "name": "look_toward", "arguments": {"direction": "left"}},
       wire.ToolCallIntent("c-1", "look_toward", {"direction": "left"})),
-     ("intent.acknowledge", {}, wire.AcknowledgeIntent()),
+     ("intent.acknowledge", {"meaning": "failed"}, wire.AcknowledgeIntent(Meaning.FAILED)),
      ("intent.sleep", {"reason": "ended"}, wire.SleepIntent()),
      ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent()),
      ("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
@@ -162,6 +164,12 @@ def test_the_sdk_reads_intents_and_the_welcome_as_the_schema_gives_them(
     data = {"type": message_type, "id": "m-1", "at": "2026-12-09T12:00:00+00:00", "payload": payload}
     _validator(f"{message_type}.json").validate(data)
     assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
+
+
+def test_an_acknowledgement_without_a_known_meaning_is_refused() -> None:
+    for payload in ({}, {"meaning": "maybe"}):
+        with pytest.raises(ProtocolError):
+            wire.parse({"type": "intent.acknowledge", "id": "m-1", "payload": payload})
 
 
 def test_a_tool_call_off_contract_is_refused() -> None:
@@ -213,10 +221,12 @@ def test_ice_servers_off_contract_are_refused_as_the_schema_refuses_them(servers
         (server.SnapshotIntent(), wire.SnapshotIntent()),
         (server.ListenIntent(), wire.ListenIntent()),
         *((server.SleepIntent(reason=reason), wire.SleepIntent()) for reason in SleepReason),
+        *((server.AcknowledgeIntent(meaning=m), wire.AcknowledgeIntent(Meaning(m.value))) for m in ServerMeaning),
     ],
     ids=["welcome", "welcome without voice", "behavior", "expression", "beat", "identify", "text", "text in progress",
          "longest text", "update", "media session", "end of a session", "still picture", "listen",
-         *(f"sleep, {reason.value}" for reason in SleepReason)],
+         *(f"sleep, {reason.value}" for reason in SleepReason),
+         *(f"acknowledge, {meaning.value}" for meaning in ServerMeaning)],
 )  # fmt: skip
 def test_the_sdk_reads_what_the_server_sends(sent: server.Message, expected: object) -> None:
     data = json.loads(json.dumps(server.encode(sent, id="m-1")))

@@ -1,7 +1,7 @@
 import json
 from typing import Any
 
-from nestor_satellite import Behavior, Body, Expression, wire
+from nestor_satellite import Behavior, Body, Expression, Meaning, wire
 from nestor_satellite.dispatch import Dispatcher
 
 
@@ -27,8 +27,8 @@ class Recorder(Body):
     def connected(self, up: bool) -> None:
         self.calls.append(("connected", up))
 
-    def acknowledge(self) -> None:
-        self.calls.append(("acknowledge", None))
+    def acknowledge(self, meaning: Meaning) -> None:
+        self.calls.append(("acknowledge", meaning))
 
 
 def raw(kind: str, payload: dict[str, Any], id: str = "m-1") -> str:
@@ -54,15 +54,17 @@ def test_intents_reach_the_body_and_are_acknowledged_by_id() -> None:
     assert [(m["type"], m["payload"]["of"]) for m in sent] == [("ack", of) for of in "abcde"]
 
 
-def test_an_acknowledgement_reaches_the_body_and_the_chime_and_a_tool_call_its_tools() -> None:
-    chimed: list[None] = []
+def test_an_acknowledgement_reaches_the_body_and_the_cue_with_its_meaning_and_a_tool_call_its_tools() -> None:
+    cued: list[Meaning] = []
     called: list[wire.ToolCallIntent] = []
-    inbox, body, sent = dispatcher(chime=lambda: chimed.append(None), tool=called.append)
-    inbox.handle(raw("intent.acknowledge", {}, "a"))
-    inbox.handle(raw("intent.tool.call", {"call_id": "c-1", "name": "nod", "arguments": {}}, "b"))
-    assert ("acknowledge", None) in body.calls and chimed == [None]
+    inbox, body, sent = dispatcher(cue=cued.append, tool=called.append)
+    for id, meaning in zip("abc", ("heard", "done", "failed"), strict=True):
+        inbox.handle(raw("intent.acknowledge", {"meaning": meaning}, id))
+    inbox.handle(raw("intent.tool.call", {"call_id": "c-1", "name": "nod", "arguments": {}}, "d"))
+    meanings = [Meaning.HEARD, Meaning.DONE, Meaning.FAILED]
+    assert [m for c, m in body.calls if c == "acknowledge"] == meanings and cued == meanings
     assert called == [wire.ToolCallIntent("c-1", "nod", {})]
-    assert [m["payload"]["of"] for m in sent] == ["a", "b"], "acknowledged at once, the result comes later"
+    assert [m["payload"]["of"] for m in sent] == ["a", "b", "c", "d"], "acknowledged at once, the result comes later"
 
 
 def test_the_welcome_is_handed_back_without_an_ack() -> None:
@@ -104,7 +106,7 @@ def test_the_default_body_ignores_everything() -> None:
     inbox = Dispatcher(Body(), lambda _m: None)
     intents = [("intent.behavior", {"behavior": "idle"}), ("intent.expression", {"expression": "sigh"}),
                ("intent.beat", {}), ("intent.identify", {}), ("intent.text", {"text": "Bonjour."}),
-               ("intent.acknowledge", {}),
+               ("intent.acknowledge", {"meaning": "heard"}),
                ("intent.tool.call", {"call_id": "c", "name": "nod", "arguments": {}})]  # fmt: skip
     for kind, payload in intents:
         assert inbox.handle(raw(kind, payload)) is None

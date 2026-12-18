@@ -24,7 +24,7 @@ A driver of your own:
 ```python
 import asyncio
 
-from nestor_satellite import EXPRESSION, IDENTIFY, Body, Device, Manifest, Satellite, TokenStore
+from nestor_satellite import EXPRESSION, IDENTIFY, Body, Device, Manifest, Meaning, Satellite, TokenStore
 from nestor_satellite.devices import Microphone, Speaker
 
 
@@ -41,8 +41,10 @@ class Led(Body):
     def engaged(self, uses):
         print("busy:", sorted(uses))  # voice, call, live, snapshot, tool: raise the head while not empty
 
-    def acknowledge(self):
-        print("nod")  # a quick action succeeded; the SDK also chimes on the speaker
+    def acknowledge(self, meaning):
+        # heard: at work on it; done: a quick action, nothing will be said; failed: no answer will come.
+        # The SDK also plays a short sound for it on the speaker.
+        print({Meaning.HEARD: "tilt", Meaning.DONE: "nod", Meaning.FAILED: "shake"}[meaning])
 
 
 satellite = Satellite(
@@ -150,11 +152,15 @@ reads no IPv6 address: it leaves such an address aside.
 What occupies the device reaches the body as one set, each time it changes: `Body.engaged(uses)`, with `Use.VOICE`
 while awake, `Use.CALL` and `Use.LIVE` during a call or while a person watches, `Use.SNAPSHOT` while a picture is
 taken and `Use.TOOL` while one of its tools runs. A robot raises its head while the set is not empty and lowers it once
-it is. When a quick action a person asked succeeds without a word (a light turned on), Nestor sends an acknowledgement:
-`Body.acknowledge()` is called, and a speaker the household allowed plays a short chime (CC0, in `voice/`), whole,
-between two frames of Nestor's voice; never over a call or what the device says by itself. The SDK declares
-`device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared); elsewhere Nestor
-says it in words.
+it is. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
+`Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
+action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
+will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising
+chime, two low notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a
+call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command
+line leaves out `HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK
+declares `device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and
+Nestor sends acknowledgements only to a device allowed it.
 
 A device can offer tools to the assistant: Nestor gives them to the model in the conversations that go through the
 device, as `device_<name>`, with the risk it declares.
@@ -183,9 +189,10 @@ answered with an error too. A handler is an `async def` and runs on the event lo
 still running at 9 s is cancelled, and the device stays busy (`Use.TOOL`) until it has stopped. At most 20 tools.
 
 A device with a speaker also offers the built-in tool `volume` (risk `write`): the model turns the sound up or down by
-15, or sets it from 0 to 100. It is a software gain on everything the device plays (Nestor's voice, calls, the chime,
-the recorded voice), 0 is silence and 100, the default, leaves the sound unchanged. The level is kept in the state
-file next to the token, so a restart keeps it. The application reads and changes the same level, e.g. from buttons:
+15, or sets it from 0 to 100. It is a software gain on everything the device plays (Nestor's voice, calls, the
+acknowledgements' sounds, the recorded voice), 0 is silence and 100, the default, leaves the sound unchanged. The level
+is kept in the state file next to the token, so a restart keeps it. The application reads and changes the same level,
+e.g. from buttons:
 
 ```python
 satellite.volume.level  # 0 to 100
@@ -201,7 +208,7 @@ one only when a person asks for it in Nestor, starts again on it, and goes back 
 if it is not welcomed within a minute. See
 [Updates](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
-The recorded voice that says device codes is shared under CC BY 4.0, the chime under CC0: see
+The recorded voice that says device codes is shared under CC BY 4.0, the acknowledgements' sounds under CC0: see
 [`src/nestor_satellite/voice/LICENSE`](src/nestor_satellite/voice/LICENSE).
 
 ## Development

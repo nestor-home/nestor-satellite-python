@@ -1,5 +1,5 @@
 """The device's volume: a software gain, from 0 (silence) to 100 (the sound unchanged), on everything it plays (the
-core's voice, a call, the chime, the recorded voice), applied in its one way into the speaker (`Playback`).
+core's voice, a call, the cues, the recorded voice), applied in its one way into the speaker (`Playback`).
 
 Every device that plays audio offers it to the assistant as the built-in tool `volume`, declared by the SDK (an
 application cannot declare a tool of that name); the application reads and changes the same level, e.g. from hardware

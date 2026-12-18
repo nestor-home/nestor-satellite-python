@@ -240,7 +240,7 @@ async def test_the_volume_tool_sets_the_level_of_what_the_device_plays_and_a_res
         ({"change": "set"}, {"error": "invalid arguments: set needs a level"}),
         ({"change": "set", "level": 101}, {"error": "invalid arguments: 101 is greater than the maximum of 100"}),
     ]
-    chime = recorded("acknowledge.wav")
+    cue = recorded("done.wav")
     async with Core().serving() as core:
         sink = RecordingSink(16_000)
         device = linked(core, tmp_path, await core.enrollment(), sink=sink, display=Screen())
@@ -252,10 +252,10 @@ async def test_the_volume_tool_sets_the_level_of_what_the_device_plays_and_a_res
                 await link.send_raw("intent.tool.call", call, f"call-{index}")
                 result = await link.next_of("observation.tool.result")
                 assert result["payload"] == {"call_id": f"c-{index}", **expected}
-            await link.send_raw("intent.acknowledge", {}, "ok-1")
+            await link.send_raw("intent.acknowledge", {"meaning": "done"}, "ok-1")
             await link.next_of("ack")
             await asyncio.sleep(0.5)
-        assert bytes(sink.played) == at(chime, 30), "everything it plays, at its level"
+        assert bytes(sink.played) == at(cue, 30), "everything it plays, at its level"
 
         sink = RecordingSink(16_000)
         restarted = linked(core, tmp_path, None, sink=sink, display=Screen())  # the same state file, paired
@@ -263,7 +263,7 @@ async def test_the_volume_tool_sets_the_level_of_what_the_device_plays_and_a_res
         assert restarted.volume.set(140) == 100 and restarted.volume.set(0) == 0, "the application's buttons too"
         async with running(restarted):
             link = await core.next_link()
-            await link.send_raw("intent.acknowledge", {}, "ok-2")
+            await link.send_raw("intent.acknowledge", {"meaning": "done"}, "ok-2")
             await link.next_of("ack")
             await asyncio.sleep(0.5)
-    assert bytes(sink.played) == bytes(len(chime)), "level 0 is silence"
+    assert bytes(sink.played) == bytes(len(cue)), "level 0 is silence"
