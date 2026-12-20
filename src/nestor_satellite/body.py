@@ -5,7 +5,7 @@ Calls come from the network loop and must return at once: keep the state, animat
 """
 
 from nestor_satellite.engaged import Use
-from nestor_satellite.protocol import Behavior, Expression
+from nestor_satellite.protocol import Behavior, Expression, Meaning
 
 
 class Body:
@@ -29,9 +29,11 @@ class Body:
     def connected(self, up: bool) -> None:
         """The link to the core came up (welcomed) or went down."""
 
-    def acknowledge(self) -> None:
-        """A quick action a person asked succeeded: show it briefly (a nod), without a word. With a speaker, the SDK
-        also plays its short chime."""
+    def acknowledge(self, meaning: Meaning) -> None:
+        """Show what became of a turn, briefly and without a word: `HEARD`, the assistant is at work on it (a tilt of
+        the head, a light; it may come again when the answer is slow); `DONE`, a quick action was done and nothing will
+        be said (a nod); `FAILED`, the assistant could not answer and no words will come (a shake of the head). With a
+        speaker, the SDK also plays its short sound for it (see `Satellite`'s `cues`)."""
 
     def engaged(self, uses: frozenset[Use]) -> None:
         """What occupies the device changed: `uses` is the whole set now (awake to the conversation, a call, a person

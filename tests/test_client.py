@@ -41,6 +41,7 @@ from nestor_satellite import (
     Frame,
     InvalidEnrollment,
     Manifest,
+    Meaning,
     PairingFailed,
     PairingMethod,
     RecordingSink,
@@ -572,37 +573,44 @@ async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim
 
 def test_a_device_that_can_show_an_acknowledgement_declares_it(tmp_path: Path) -> None:
     assert satellite(tmp_path, EXPRESSION).manifest.names == {EXPRESSION, ACKNOWLEDGE}, "a nod"
-    assert ACKNOWLEDGE in satellite(tmp_path, sink=RecordingSink()).manifest.names, "a chime"
+    assert ACKNOWLEDGE in satellite(tmp_path, sink=RecordingSink()).manifest.names, "a short sound"
     assert satellite(tmp_path, text_display=lambda *_: None).manifest.names == {TEXT_DISPLAY}, "nothing to show it"
 
 
-class Nodding(Body):
+class Showing(Body):
     def __init__(self) -> None:
-        self.nods = 0
+        self.shown: list[Meaning] = []
 
-    def acknowledge(self) -> None:
-        self.nods += 1
+    def acknowledge(self, meaning: Meaning) -> None:
+        self.shown.append(meaning)
 
 
-@pytest.mark.parametrize("speaker", [True, False], ids=["a speaker allowed", "a body only"])
-async def test_an_acknowledgement_nods_and_chimes_on_a_speaker_the_household_allowed(
-    tmp_path: Path, speaker: bool
+@pytest.mark.parametrize(
+    ("allowed", "cues", "heard"),
+    [([AUDIO_PLAYBACK], tuple(Meaning), list(Meaning)),
+     ([AUDIO_PLAYBACK], (Meaning.DONE, Meaning.FAILED), [Meaning.DONE, Meaning.FAILED]),
+     ([EXPRESSION], tuple(Meaning), [])],
+    ids=["a speaker allowed", "a speaker silent while the assistant works", "a body only"],
+)  # fmt: skip
+async def test_each_acknowledgement_is_shown_by_the_body_and_heard_as_its_own_sound_on_a_speaker_allowed(
+    tmp_path: Path, allowed: list[str], cues: tuple[Meaning, ...], heard: list[Meaning]
 ) -> None:
-    sink, body = RecordingSink(16_000), Nodding()
+    sink, body = RecordingSink(16_000), Showing()
     async with Core().serving() as core:
-        uri = await core.enrollment([AUDIO_PLAYBACK] if speaker else [EXPRESSION])
-        device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, display=Screen(), body=body)
+        uri = await core.enrollment(allowed)
+        device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, cues=cues, display=Screen(), body=body)
         async with running(device):
             link = await core.next_link()
-            await link.send_raw("intent.acknowledge", {}, "ok-1")
-            assert (await link.next_of("ack"))["payload"] == {"of": "ok-1"}
-            await asyncio.sleep(0.5)
-    assert body.nods == 1
-    assert bytes(sink.played) == (recorded("acknowledge.wav") if speaker else b""), "never on a speaker not allowed"
+            for meaning in Meaning:
+                await link.send_raw("intent.acknowledge", {"meaning": meaning}, meaning)
+                assert (await link.next_of("ack"))["payload"] == {"of": meaning}
+                await asyncio.sleep(0.5)
+    assert body.shown == list(Meaning), "the body shows every meaning, sound or not"
+    assert bytes(sink.played) == b"".join(recorded(f"{m}.wav") for m in heard), "never on a speaker not allowed"
 
 
 @pytest.mark.parametrize("call", [False, True], ids=["while the core's voice plays", "during a call"])
-async def test_the_chime_plays_whole_between_frames_of_the_cores_voice_and_never_over_a_call(
+async def test_a_cue_plays_whole_between_frames_of_the_cores_voice_and_never_over_a_call(
     tmp_path: Path, call: bool
 ) -> None:
     sink = RecordingSink(16_000)
@@ -621,11 +629,11 @@ async def test_the_chime_plays_whole_between_frames_of_the_cores_voice_and_never
             async with asyncio.timeout(10):
                 while len(sink.played) < 16_000:  # half a second heard
                     await asyncio.sleep(0.02)
-            await link.send_raw("intent.acknowledge", {}, "ok-1")
+            await link.send_raw("intent.acknowledge", {"meaning": "done"}, "ok-1")
             assert (await link.next_of("ack"))["payload"] == {"of": "ok-1"}
             await asyncio.sleep(0.5)
-    chime = recorded("acknowledge.wav")
-    assert (chime in bytes(sink.played)) is not call, "whole, between two frames; never over a call"
+    cue = recorded("done.wav")
+    assert (cue in bytes(sink.played)) is not call, "whole, between two frames; never over a call"
 
 
 def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(tmp_path: Path) -> None:

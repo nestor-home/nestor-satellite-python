@@ -28,7 +28,7 @@ VIDEO_CAPTURE = "video.capture"  # it films, only in a session a person opened (
 MEDIA_INDICATOR = "media.indicator"  # it shows that a session is open (a light, a screen)
 SPEECH_ACTIVITY = "audio.speech_activity"
 TOOLS = "device.tools"  # it offers tools to the assistant, listed in the manifest (`tools`)
-ACKNOWLEDGE = "device.acknowledge"  # it shows a quick action succeeded without a word (`intent.acknowledge`)
+ACKNOWLEDGE = "device.acknowledge"  # it shows, without a word, what became of a turn (`intent.acknowledge`)
 TOOLS_MAX = 20  # tools a device offers at most
 
 _SLUG = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
@@ -55,6 +55,14 @@ class Expression(StrEnum):
     WHISPER = "whisper"
     EXCITED = "excited"
     AHEM = "ahem"
+
+
+class Meaning(StrEnum):
+    """What an `intent.acknowledge` shows of a turn, briefly and never with speech."""
+
+    HEARD = "heard"  # the turn was heard and the assistant is at work on it (again, when its first words are slow)
+    DONE = "done"  # a quick action asked aloud was done, and nothing is said of it
+    FAILED = "failed"  # the assistant could not answer: no words will come
 
 
 class UpdateState(StrEnum):

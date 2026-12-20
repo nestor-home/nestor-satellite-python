@@ -15,7 +15,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from nestor_satellite.protocol import Behavior, Expression, Manifest, ProtocolError, UpdateState, WakeBy, WakeEngine
+from nestor_satellite.protocol import (
+    Behavior,
+    Expression,
+    Manifest,
+    Meaning,
+    ProtocolError,
+    UpdateState,
+    WakeBy,
+    WakeEngine,
+)
 
 TYPED_MAX = 4000  # characters a person types in one go (`input.text`)
 SHOWN_MAX = 16000  # characters of one message of the assistant (`intent.text`)
@@ -263,7 +272,11 @@ class ToolCallIntent:
 
 @dataclass(frozen=True, slots=True)
 class AcknowledgeIntent:
-    """A quick action a person asked succeeded: show it briefly (a nod, a chime), without a word."""
+    """Show what `meaning` says of the turn, briefly and never with speech: `heard`, the assistant is at work on it (a
+    thinking cue; again when its first words are slow); `done`, a quick action was done and nothing is said of it (a
+    nod, a chime); `failed`, the assistant could not answer (a low tone, a shake of the head)."""
+
+    meaning: Meaning
 
 
 type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent
@@ -351,7 +364,7 @@ def parse(data: Any) -> Received:
                     raise ValueError("expected a tool's name and its arguments, an object")
                 message = ToolCallIntent(call_id, name, arguments)
             case "intent.acknowledge":
-                message = AcknowledgeIntent()
+                message = AcknowledgeIntent(Meaning(payload["meaning"]))
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

@@ -21,6 +21,7 @@ from nestor_satellite import (
     CapabilityNotAllowed,
     Device,
     Manifest,
+    Meaning,
     PairingFailed,
     PairingMethod,
     Satellite,
@@ -331,6 +332,8 @@ def test_a_driver_built_on_the_sdk_takes_its_audio_from_its_own_command(
     assert robot.hears_words
     own = options(["--wake-variants", "Ritchie, Richi,Ritchie", "--wake-sensitivity", "0.8"], wake_word="Richie")
     assert own["wake_word"] == WakeSpec("Richie", ("Ritchie", "Richi"), 0.8)
+    assert options([], wake_word=None)["cues"] == list(Meaning), "every acknowledgement heard"
+    assert options(["--no-heard-cue"], wake_word=None)["cues"] == [Meaning.DONE, Meaning.FAILED], "silent at work"
     without_the_wake_extra(monkeypatch)
     assert satellite([], wake_word=None).manifest.names == {AUDIO_CAPTURE, AUDIO_PLAYBACK, ACKNOWLEDGE, TOOLS}
 

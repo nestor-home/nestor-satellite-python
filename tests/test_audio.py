@@ -7,6 +7,9 @@ from aiortc.mediastreams import MediaStreamError, MediaStreamTrack
 from av import AudioFrame
 
 from nestor_satellite import RecordingSink, SilenceSource
+from nestor_satellite.audio import Playback
+from nestor_satellite.i18n import Messages
+from nestor_satellite.volume import Volume
 from nestor_satellite.webrtc import SourceTrack, play
 
 
@@ -66,3 +69,17 @@ async def test_the_voice_plays_without_anyone_counting_frames() -> None:
     sink = RecordingSink()
     await play(Voice(2), sink)
     assert len(sink.played) == 2 * 960 * 2
+
+
+async def test_a_cue_cuts_the_cue_before_it_and_plays_whole_itself() -> None:
+    sink = RecordingSink(16_000)
+    playback = Playback(sink, Volume(100, lambda _level: None, Messages("en")))
+    first, second = b"\x01\x00" * 16_000, b"\x02\x00" * 1_600  # a second of one sound, a tenth of another
+    playback.cue(first)
+    await asyncio.sleep(0.2)
+    playback.cue(second)
+    await asyncio.sleep(0.3)
+    await playback.close()
+    played = bytes(sink.played)
+    assert played.endswith(second) and played.count(b"\x02\x00") == 1_600, "the new cue, whole"
+    assert 0 < played.count(b"\x01\x00") < 16_000, "what was left of the one before, cut"

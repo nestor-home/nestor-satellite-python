@@ -7,8 +7,8 @@ from importlib.resources import files
 
 import pytest
 
-from nestor_satellite import speech
-from nestor_satellite.audio import RecordingSink
+from nestor_satellite import Meaning, speech
+from nestor_satellite.audio import AHEAD_S, RecordingSink
 from nestor_satellite.i18n import LANGUAGES, Messages
 from nestor_satellite.speech import Clip, Pause, RecordedVoice, announcement, key, pieces
 
@@ -50,14 +50,17 @@ def test_every_piece_of_every_sentence_and_every_digit_has_a_clip(lang: str) -> 
 def test_the_clips_say_where_they_come_from_and_under_which_licence() -> None:
     text = VOICE.joinpath("LICENSE").read_text("utf-8")
     assert "Kokoro" in text and "CC BY 4.0" in text and "SIWIS" in text
-    assert "acknowledge.wav" in text and "CC0" in text
+    assert all(f"{sound}.wav" in text for sound in speech.SOUNDS) and "CC0" in text
 
 
-def test_the_acknowledgement_is_a_short_chime_in_the_clips_format() -> None:
-    with VOICE.joinpath(INDEX["sounds"]["acknowledge"]).open("rb") as file, wave.open(file) as recorded:
-        assert (recorded.getnchannels(), recorded.getsampwidth(), recorded.getframerate()) == (1, 2, 16_000)
-        assert speech.sound("acknowledge", 16_000) == recorded.readframes(recorded.getnframes())
-    assert 0 < len(speech.sound("acknowledge", 16_000)) / 2 / 16_000 <= 0.3, "a chime, not a sentence"
+def test_each_meaning_of_an_acknowledgement_has_its_own_short_sound_in_the_clips_format() -> None:
+    assert set(INDEX["sounds"]) == set(speech.SOUNDS) == set(Meaning)
+    for meaning in Meaning:
+        with VOICE.joinpath(INDEX["sounds"][meaning]).open("rb") as file, wave.open(file) as recorded:
+            assert (recorded.getnchannels(), recorded.getsampwidth(), recorded.getframerate()) == (1, 2, 16_000)
+            assert speech.sound(meaning, 16_000) == recorded.readframes(recorded.getnframes())
+        assert 0 < len(speech.sound(meaning, 16_000)) / 2 / 16_000 <= 0.3, "a cue, not a sentence"
+    assert len({speech.sound(meaning, 16_000) for meaning in Meaning}) == 3, "each meaning heard apart"
     with pytest.raises(ValueError, match="no recorded sound"):
         speech.sound("core-unreachable-spoken", 16_000)
 
@@ -132,7 +135,7 @@ async def test_it_plays_in_real_time_and_stops_at_once() -> None:
 
     assert len(sink.played) == played, "nothing is played once stopped"
     assert played > 0, "it played meanwhile"
-    assert max(sink.ahead) <= speech.AHEAD_S + 0.03, "the speaker never holds more than a moment of audio"
+    assert max(sink.ahead) <= AHEAD_S + 0.03, "the speaker never holds more than a moment of audio"
 
 
 async def test_a_new_code_replaces_the_one_being_said() -> None:
