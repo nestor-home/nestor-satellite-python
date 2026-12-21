@@ -37,5 +37,11 @@ class Resampler:
         return b"".join(_pcm(out) for out in self._resampler.resample(None)) if self._resampler is not None else b""
 
 
+def resample(pcm: bytes, sample_rate: int, rate: int) -> bytes:
+    """A whole sound of 16-bit mono PCM at `sample_rate`, brought to `rate`."""
+    resampler = Resampler(rate)
+    return resampler(pcm, sample_rate) + resampler.flush()
+
+
 def _pcm(out: AudioFrame) -> bytes:
     return bytes(out.planes[0])[: out.samples * 2]

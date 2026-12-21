@@ -17,6 +17,7 @@ from nestor_satellite import (
     AUDIO_CAPTURE,
     PERSON_DETECTION,
     TOOLS,
+    Attention,
     Behavior,
     Capability,
     Device,
@@ -144,6 +145,9 @@ SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credentia
      ("intent.acknowledge", {"meaning": "failed"}, wire.AcknowledgeIntent(Meaning.FAILED)),
      ("intent.sleep", {"reason": "ended"}, wire.SleepIntent()),
      ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent()),
+     ("intent.sleep", {"reason": "done"}, wire.SleepIntent()),
+     ("intent.attention", {"attention": "glance"}, wire.AttentionIntent(Attention.GLANCE)),
+     ("intent.attention", {"attention": "conversation"}, wire.AttentionIntent(Attention.CONVERSATION)),
      ("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
                   "wake": {"word": "Richie", "variants": ["Ritchie"], "sensitivity": 0.6,
                            "model": {"format": "livekit-v2", "sha256": "0f" * 32, "size": 7}}},
@@ -155,7 +159,8 @@ SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credentia
       wire.Welcome("d", "salon", frozenset(), ice=SERVERS)),
      ("intent.ice", {"servers": [TURN, STUN]}, wire.IceIntent(SERVERS)),
      ("intent.ice", {"servers": []}, wire.IceIntent(()))],
-    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech", "welcome with the household's word",
+    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech", "sleep, done",
+         "a glance", "a conversation", "welcome with the household's word",
          "a new word", "welcome with its ICE servers", "new ICE servers", "no ICE servers any more"],
 )  # fmt: skip
 def test_the_sdk_reads_intents_and_the_welcome_as_the_schema_gives_them(
@@ -166,10 +171,11 @@ def test_the_sdk_reads_intents_and_the_welcome_as_the_schema_gives_them(
     assert wire.parse(data) == wire.Received("m-1", expected)  # ty: ignore[invalid-argument-type]
 
 
-def test_an_acknowledgement_without_a_known_meaning_is_refused() -> None:
-    for payload in ({}, {"meaning": "maybe"}):
+def test_an_acknowledgement_or_an_attention_without_a_known_value_is_refused() -> None:
+    for kind, payload in (("intent.acknowledge", {}), ("intent.acknowledge", {"meaning": "maybe"}),
+                          ("intent.attention", {}), ("intent.attention", {"attention": "stare"})):  # fmt: skip
         with pytest.raises(ProtocolError):
-            wire.parse({"type": "intent.acknowledge", "id": "m-1", "payload": payload})
+            wire.parse({"type": kind, "id": "m-1", "payload": payload})
 
 
 def test_a_tool_call_off_contract_is_refused() -> None:

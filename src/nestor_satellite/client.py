@@ -74,6 +74,7 @@ from nestor_satellite.protocol import (
     TOOLS,
     UPDATE,
     VIDEO_CAPTURE,
+    Attention,
     Capability,
     Manifest,
     Meaning,
@@ -244,6 +245,7 @@ class Satellite:
         )
         self.body = body or Body()
         self._engagement = Engagement(self._engaged)
+        self._attention: Attention | None = None  # awake to the conversation, how far it turns to the person
         self._tools = offered
         self._text_display = text_display
         self._gate = (
@@ -382,10 +384,20 @@ class Satellite:
         return self._microphone().cancel()
 
     def _voice(self, state: Waking) -> None:
+        """Every wake starts at a glance, told to the body before the voice engages it."""
         if state is Waking.AWAKE:
+            self._attention = Attention.GLANCE
+            self.body.attention(Attention.GLANCE)
             self._engagement.begin(Use.VOICE)
         else:
+            self._attention = None
             self._engagement.end(Use.VOICE)
+
+    def _attend(self, attention: Attention) -> None:
+        """`intent.attention`: told to the body when it changes while awake; asleep, it no longer applies."""
+        if self._attention is not None and attention is not self._attention:
+            self._attention = attention
+            self.body.attention(attention)
 
     def _engaged(self, uses: frozenset[Use]) -> None:
         """What occupies the device changed: the body shows it, and at rest the voice may take the latest servers."""
@@ -393,14 +405,23 @@ class Satellite:
         if not uses:
             self._renew()
 
-    def _cue(self, meaning: Meaning) -> None:
-        """`intent.acknowledge`'s sound for `meaning`, one of `cues`, on a speaker the household allowed: between two
-        frames of the core's voice, cutting the cue before it; never over what the recorded voice says or a call."""
-        if self._sink is None or meaning not in self._cues or not self._allows(AUDIO_PLAYBACK):
+    def cue(self, pcm: bytes, rate: int) -> None:
+        """Play a short sound of the device's own (`pcm`, 16-bit mono at `rate`), as the acknowledgements' sounds play:
+        between two frames of the core's voice, cutting the cue before it, at the device's volume, only on a speaker
+        the household allowed, never over what the recorded voice says or a call. Call it from the satellite's event
+        loop (a `Body` method); returns at once."""
+        if self._sink is None or not self._allows(AUDIO_PLAYBACK):
             return
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
-        self._sink.cue(_sound(meaning, self._sink.sample_rate))
+        from nestor_satellite.resampling import resample  # the voice extra is there: a speaker needs it
+
+        self._sink.cue(resample(pcm, rate, self._sink.sample_rate))
+
+    def _cue(self, meaning: Meaning) -> None:
+        """`intent.acknowledge`'s sound for `meaning`, one of `cues`."""
+        if self._sink is not None and meaning in self._cues:
+            self.cue(_sound(meaning, self._sink.sample_rate), self._sink.sample_rate)
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
@@ -508,7 +529,8 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, ice=ice, tool=tool, cue=self._cue)  # fmt: skip
+                                wake_word=wake_word, ice=ice, tool=tool, cue=self._cue,
+                                attention=self._attend)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)

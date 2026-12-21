@@ -65,6 +65,14 @@ class Meaning(StrEnum):
     FAILED = "failed"  # the assistant could not answer: no words will come
 
 
+class Attention(StrEnum):
+    """How far the device turns to the person since it woke (`intent.attention`): a wake starts at a glance, and the
+    core makes it a conversation at most once, when the exchange goes on. Sleep ends it."""
+
+    GLANCE = "glance"  # woke for one request: a light, quick sign, ready to sleep again
+    CONVERSATION = "conversation"  # the exchange goes on: full attention (head up, following the person)
+
+
 class UpdateState(StrEnum):
     """Where the device's own software stands (`update.status`)."""
 

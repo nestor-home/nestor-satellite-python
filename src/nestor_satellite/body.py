@@ -5,7 +5,7 @@ Calls come from the network loop and must return at once: keep the state, animat
 """
 
 from nestor_satellite.engaged import Use
-from nestor_satellite.protocol import Behavior, Expression, Meaning
+from nestor_satellite.protocol import Attention, Behavior, Expression, Meaning
 
 
 class Body:
@@ -39,3 +39,9 @@ class Body:
         """What occupies the device changed: `uses` is the whole set now (awake to the conversation, a call, a person
         watching, a picture being taken, a tool running). Show that it is busy while it is not empty (a robot raises
         its head), and at rest once it is."""
+
+    def attention(self, attention: Attention) -> None:
+        """How far to turn to the person while awake to the conversation: `GLANCE` as it wakes, just before `engaged`
+        holds `Use.VOICE` (a light, quick sign: it woke for one request and may sleep again at once), then
+        `CONVERSATION` when the exchange goes on (full attention: head up, following the person). Sleep ends it, through
+        `engaged`; the next wake starts at `GLANCE` again. A body that ignores it shows `Use.VOICE` alone."""

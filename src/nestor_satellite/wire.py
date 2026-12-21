@@ -4,8 +4,8 @@ The satellite sends `hello` first (its manifest and token), then `ack`s, observa
 `observation.wake.cancelled`, `observation.wake_word` and `observation.tool.result` included), typed text,
 `update.status` and `media.snapshot`; the core sends `welcome` (with the household's wake word and the ICE servers that
 reach it) and `intent.*` (`intent.media.*`, `intent.listen`, `intent.sleep`, `intent.wake_word`, `intent.ice`,
-`intent.tool.call` and `intent.acknowledge` included). A message type this SDK does not know is ignored, so a newer core
-does not break an older driver; a known type with an invalid payload is a `ProtocolError`.
+`intent.tool.call`, `intent.acknowledge` and `intent.attention` included). A message type this SDK does not know is
+ignored, so a newer core does not break an older driver; a known type with an invalid payload is a `ProtocolError`.
 """
 
 import base64
@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nestor_satellite.protocol import (
+    Attention,
     Behavior,
     Expression,
     Manifest,
@@ -214,8 +215,8 @@ class ListenIntent:
 
 @dataclass(frozen=True, slots=True)
 class SleepIntent:
-    """Back to sleep (W4), whatever the reason the core gives (`ended`, `no_speech`): the device has nothing to do with
-    it."""
+    """Back to sleep (W4), whatever the reason the core gives (`ended`, `no_speech`, `done`): the device has nothing to
+    do with it."""
 
 
 type WakeIntent = ListenIntent | SleepIntent
@@ -279,6 +280,13 @@ class AcknowledgeIntent:
     meaning: Meaning
 
 
+@dataclass(frozen=True, slots=True)
+class AttentionIntent:
+    """How far the device turns to the person, awake: the core sends `conversation` when the exchange goes on."""
+
+    attention: Attention
+
+
 type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent
 type Intent = (
     BehaviorIntent
@@ -293,6 +301,7 @@ type Intent = (
     | IceIntent
     | ToolCallIntent
     | AcknowledgeIntent
+    | AttentionIntent
 )
 
 
@@ -365,6 +374,8 @@ def parse(data: Any) -> Received:
                 message = ToolCallIntent(call_id, name, arguments)
             case "intent.acknowledge":
                 message = AcknowledgeIntent(Meaning(payload["meaning"]))
+            case "intent.attention":
+                message = AttentionIntent(Attention(payload["attention"]))
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

@@ -7,6 +7,7 @@ import contextlib
 import logging
 import sys
 import wave
+from array import array
 from collections.abc import AsyncGenerator
 from importlib.resources import files
 from pathlib import Path
@@ -31,6 +32,7 @@ from nestor_satellite import (
     TEXT_INPUT,
     TOOLS,
     VIDEO_CAPTURE,
+    Attention,
     Body,
     Camera,
     CapabilityNotAllowed,
@@ -550,6 +552,57 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
                     await asyncio.sleep(0.01)
     awake, asleep = {Use.VOICE}, set()
     assert body.sets == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
+
+
+class Attending(Body):
+    def __init__(self) -> None:
+        self.shown: list[object] = []
+
+    def attention(self, attention: Attention) -> None:
+        self.shown.append(attention)
+
+    def engaged(self, uses: frozenset[Use]) -> None:
+        self.shown.append(uses)
+
+
+async def test_each_wake_starts_at_a_glance_and_the_core_turns_it_into_a_conversation(tmp_path: Path) -> None:
+    body = Attending()
+    async with Core(voice=True).serving() as core:
+        device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
+                        display=Screen(), body=body)  # fmt: skip
+        async with running(device):
+            link = await core.next_link()
+            assert core.voice is not None
+            await (await core.voice.next()).frames("audio", 1)  # the audio connection reads the microphone
+            for wake in range(2):
+                assert device.wake()
+                await link.next_of("observation.wake")
+                for again in range(2):
+                    await link.send_raw("intent.attention", {"attention": "conversation"}, f"talk-{wake}-{again}")
+                    await link.next_of("ack")
+                await link.send(server.SleepIntent(reason=SleepReason.ENDED), id=f"sleep-{wake}")
+                await link.next_of("ack")
+            await link.send_raw("intent.attention", {"attention": "conversation"}, "asleep")
+            assert (await link.next_of("ack"))["payload"] == {"of": "asleep"}
+    once = [Attention.GLANCE, {Use.VOICE}, Attention.CONVERSATION, set()]
+    assert body.shown == once * 2, "the glance before the voice engages it; a conversation once, and only awake"
+
+
+@pytest.mark.parametrize("allowed", [True, False], ids=["a speaker allowed", "a speaker not allowed"])
+async def test_a_sound_of_the_devices_own_plays_brought_to_the_speakers_rate(tmp_path: Path, allowed: bool) -> None:
+    sink = RecordingSink(16_000)
+    async with Core().serving() as core:
+        uri = await core.enrollment([AUDIO_PLAYBACK] if allowed else [EXPRESSION])
+        device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, display=Screen())
+        async with running(device):
+            await core.next_link()
+            async with asyncio.timeout(5):
+                while device.welcome is None:
+                    await asyncio.sleep(0.01)
+            device.cue(array("h", [8000] * 1600).tobytes(), 8000)  # 0.2 s at 8 kHz
+            await asyncio.sleep(0.5)
+    played = array("h", bytes(sink.played))
+    assert abs(sum(abs(s - 8000) < 800 for s in played) - 3200) < 100 if allowed else not any(played)
 
 
 async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(

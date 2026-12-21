@@ -82,6 +82,13 @@ class Loud(VoiceActivity):
         return value(pcm) != 0
 
 
+class Speech(VoiceActivity):
+    """Hears people in frames below the word's: the frame that ends the word is a sound mistaken for it, not speech."""
+
+    def speech(self, pcm: bytes, sample_rate: int) -> bool:
+        return 0 < value(pcm) < WORD
+
+
 class Warming(VoiceActivity):
     """Hears anything louder than silence, but only once it has heard eight frames since it was reset: a model fresh
     in the middle of a sentence needs that much (Silero took up to 11 frames on a recorded one)."""
@@ -203,6 +210,18 @@ async def test_woken_while_nestor_cannot_be_reached_it_says_so_and_sleeps_on(lin
         await device.room.say(WORD, *[1] * 12)  # its word, then the room goes on
         assert (device.unreachable, device.gate.state, device.shown, device.sent) == (2, Waking.ASLEEP, [], [])
         assert await device.read(1) == [0]
+
+
+@pytest.mark.parametrize(
+    ("room", "wakes"),
+    [([0] * 60, False), ([4, *[0] * 59], False), ([0] * 30 + [4] + [0] * 29, True)],
+    ids=["after silence", "more than a second after speech", "right after speech"],
+)
+async def test_its_word_wakes_it_only_right_after_speech_never_on_a_sound_alone(room: list[int], wakes: bool) -> None:
+    async with running(word=Late(), vad=Speech()) as device:
+        await device.room.say(*room, WORD, *[0] * 12)  # heard ten frames after the sound that ends it
+        assert (device.gate.state is Waking.AWAKE) is wakes
+        assert any(kind == "observation.wake" for _, kind, _ in device.sent) is wakes
 
 
 async def test_a_device_with_no_trigger_sends_its_microphone_only_right_after_the_cores_question() -> None:

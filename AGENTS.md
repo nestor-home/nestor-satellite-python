@@ -98,14 +98,17 @@ tests/            behaviour tests, including the server's black-box conformance 
 12. **Waking keeps W1 to W7 in the SDK** (`wake.py`, `wake_word.py`): asleep, only silence goes out; awake from the
    word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right
    after the core's voice; the word is the household's, and a model is used only once its SHA-256 matches. There is no
-   continuous microphone, and a driver cannot bypass the gate. Engines of the `wake` extra have permissive licences
+   continuous microphone, and a driver cannot bypass the gate. With a voice activity, a word counts only within
+   `WORD_AFTER_SPEECH_S` (1 s) after speech, the same in the three SDKs. Engines of the `wake` extra have permissive licences
    only, their frontends and training data included. The sensitivity's mapping (`detectors.tuning`) is the same in
    the Rust and TypeScript SDKs: change it in all three.
 13. **The body hears what occupies the device, never the raw states.** `Body.engaged(uses)` gets the whole set each
-   time it changes; every part of the SDK that occupies the device (the voice, media sessions, still pictures, tool
-   calls) begins and ends its `Use` on the one `Engagement`. The names of `Use`, `Body.acknowledge(meaning)`, `Meaning`,
-   `cues`, the tools API and their limits (20 tools, 9 s, 8000 characters of output, 500 of error) are the same in the
-   TypeScript and Rust SDKs.
+   time it changes, and `Body.attention(attention)` how far to turn to the person while awake (`GLANCE` before
+   `Use.VOICE` begins, `CONVERSATION` on `intent.attention`); every part of the SDK that occupies the device (the
+   voice, media sessions, still pictures, tool calls) begins and ends its `Use` on the one `Engagement`. The names of
+   `Use`, `Body.acknowledge(meaning)`, `Meaning`, `Body.attention(attention)`, `Attention`, `cues`, the device's own
+   sound (`Satellite.cue`), the tools API and their limits (20 tools, 9 s, 8000 characters of output, 500 of error) are
+   the same in the TypeScript and Rust SDKs.
 14. **A tool call is answered once**, whatever happens, its result or why it failed: a schema checked against the
    meta-schema when the tool is declared, arguments checked against it (a schema that cannot be checked is an error,
    not a crash), the handler timed out before the core gives up (10 s) and counted as `Use.TOOL` until it has really
