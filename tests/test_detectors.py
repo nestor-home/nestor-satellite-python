@@ -208,9 +208,7 @@ def test_a_trained_model_is_not_woken_by_other_sounds(hey_jarvis: ModelFile) -> 
 
 
 @pytest.mark.parametrize(("sensitivity", "score"), [(0.0, "0.900"), (0.5, "0.500"), (1.0, "0.100")])
-def test_the_sensitivity_sets_the_score_a_trained_model_must_reach_as_in_every_sdk(
-    sensitivity: float, score: str
-) -> None:
+def test_the_sensitivity_sets_the_score_a_trained_model_must_reach(sensitivity: float, score: str) -> None:
     assert f"{threshold(sensitivity):.3f}" == score
 
 

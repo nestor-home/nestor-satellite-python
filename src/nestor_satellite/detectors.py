@@ -192,9 +192,8 @@ class Keywords:
 
 
 def threshold(sensitivity: float) -> float:
-    """The score a trained model must reach for a `sensitivity` from 0 to 1, the same in every Nestor SDK: 0.9 - 0.8 s
-    (0.9 to 0.1), 0.5 at the middle, where livekit-wakeword calibrates its models (half a false wake an hour on its
-    negatives). Higher wakes more easily."""
+    """The score a trained model must reach for a `sensitivity` from 0 to 1: 0.9 - 0.8 s (0.9 to 0.1), 0.5 at the
+    middle, where livekit-wakeword calibrates its models. Higher wakes more easily."""
     if not 0 <= sensitivity <= 1:
         raise ValueError("a sensitivity is from 0 to 1")
     return 0.9 - 0.8 * sensitivity
