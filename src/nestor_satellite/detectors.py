@@ -10,7 +10,7 @@
   releases, checked against its size and SHA-256 and kept in the cache (`keywords_model`). Another keyword spotting
   model of sherpa-onnx is a folder.
 - `TrainedWakeWord`: a model trained for the word with livekit-wakeword 2 (https://github.com/livekit/livekit-wakeword,
-  Apache-2.0), format `livekit-wakeword-v2`: one streaming ONNX file run by its runtime on ONNX Runtime, 80 ms at a
+  Apache-2.0), format `livekit-v2`: one streaming ONNX file run by its runtime on ONNX Runtime, 80 ms at a
   time, that scores how sure it is the word just ended. The core serves it once someone gave it for the household's
   word; it hears that word only, not its variants.
 - `SileroVad`: Silero VAD v6.3 (https://github.com/snakers4/silero-vad, MIT), run by ONNX Runtime (MIT). Its 1.2 MB
@@ -48,7 +48,7 @@ SILERO_STEP = 512  # the samples Silero reads at a time (32 ms)
 SILERO_CONTEXT = 64  # and the end of the step before, given with each step
 FULL_SCALE = np.float32(1 / 32768)  # 16-bit samples to Silero's -1 to 1
 WORD_START = "▁"  # how the keyword spotting model marks the start of a word
-LIVEKIT_FORMAT = "livekit-wakeword-v2"  # a model trained with livekit-wakeword 2: one streaming ONNX file
+LIVEKIT_FORMAT = "livekit-v2"  # a model trained with livekit-wakeword 2: one streaming ONNX file
 
 
 def keywords_model(cache: Path | None = None) -> Path:

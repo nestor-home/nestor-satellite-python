@@ -214,7 +214,7 @@ def test_the_sensitivity_sets_the_score_a_trained_model_must_reach(sensitivity: 
 
 def test_a_model_of_another_format_or_not_a_streaming_model_is_refused(hey_jarvis: ModelFile, keywords: Path) -> None:
     """Refused, the device spots the word by keywords instead (`nestor_satellite.wake_word`)."""
-    with pytest.raises(ValueError, match="needs a livekit-wakeword-v2 model"):
+    with pytest.raises(ValueError, match="needs a livekit-v2 model"):
         TrainedWakeWord(WakeSpec("Hey Jarvis", model=ModelFile("openwakeword", hey_jarvis.path)))
     encoder = next(keywords.glob("encoder*.onnx"))
     with pytest.raises(ValueError, match="not a streaming wake word model"):
