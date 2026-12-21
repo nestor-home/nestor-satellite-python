@@ -1025,6 +1025,19 @@ wheels = [
 ]
 
 [[package]]
+name = "livekit-wakeword"
+version = "2.2.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "onnxruntime" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a5/f3/d3c20912b8aee58bb73d7741180d5d6cd3307732dc2c3c0a97807a03256c/livekit_wakeword-2.2.0.tar.gz", hash = "sha256:4619e82c919483e0afab29bebe093446a677cc6ddce50a1c33f9b4e85f16aac2", size = 68719, upload-time = "2026-12-16T16:43:20.333Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/6e/47/22862923d643af60a7ff47627cb365f45fcb4670a03b5aaf4f60c50d3462/livekit_wakeword-2.2.0-py3-none-any.whl", hash = "sha256:0c95cb0b72efd0985cfc15b3bf79ddb971920f2fc8fa3608b8e10fed89b68620", size = 79272, upload-time = "2026-12-16T16:43:19.026Z" },
+]
+
+[[package]]
 name = "loguru"
 version = "0.7.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1318,6 +1331,7 @@ voice = [
 ]
 wake = [
     { name = "av" },
+    { name = "livekit-wakeword" },
     { name = "numpy" },
     { name = "onnxruntime" },
     { name = "sherpa-onnx" },
@@ -1346,6 +1360,7 @@ requires-dist = [
     { name = "fluent-runtime", specifier = ">=0.4.0" },
     { name = "httpx", specifier = ">=0.28.1" },
     { name = "jsonschema", specifier = ">=4.26.0" },
+    { name = "livekit-wakeword", marker = "extra == 'wake'", specifier = ">=2.2,<3" },
     { name = "numpy", marker = "extra == 'wake'", specifier = ">=1.26" },
     { name = "onnxruntime", marker = "extra == 'wake'", specifier = ">=1.20" },
     { name = "opencv-python-headless", marker = "extra == 'opencv'", specifier = ">=4.10" },

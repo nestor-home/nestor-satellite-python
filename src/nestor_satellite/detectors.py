@@ -9,13 +9,17 @@
   missed or heard too often; variants ("Ritchie" for "Richie") help. It is downloaded once from sherpa-onnx's GitHub
   releases, checked against its size and SHA-256 and kept in the cache (`keywords_model`). Another keyword spotting
   model of sherpa-onnx is a folder.
+- `TrainedWakeWord`: a model trained for the word with livekit-wakeword 2 (https://github.com/livekit/livekit-wakeword,
+  Apache-2.0), format `livekit-wakeword-v2`: one streaming ONNX file run by its runtime on ONNX Runtime, 80 ms at a
+  time, that scores how sure it is the word just ended. The core serves it once someone gave it for the household's
+  word; it hears that word only, not its variants.
 - `SileroVad`: Silero VAD v6.3 (https://github.com/snakers4/silero-vad, MIT), run by ONNX Runtime (MIT). Its 1.2 MB
   model ships in the SDK's wheel (`silero/`), a data file a wheel cannot keep for an extra: nothing to download.
 
-Both run with one thread: they are called on the event loop for every frame, and a small model gains nothing from more
-threads, while waiting for them on a busy machine held the loop for seconds. Both read 16 kHz audio,
-which a satellite gives them (`DETECTION_RATE`); other rates are brought to it here. No engine for a model trained for
-a word ships yet: give one to `WakeEngines(models=...)` by its format.
+All run with one thread: they are called on the event loop for every frame, and a small model gains nothing from more
+threads, while waiting for them on a busy machine held the loop for seconds. All read 16 kHz audio, which a satellite
+gives them (`DETECTION_RATE`); other rates are brought to it here. `ENGINES` gives `WakeEngines` the engine of each
+model format that ships: another format's engine is added to `WakeEngines(models=...)` by its name.
 """
 
 import hashlib
@@ -44,6 +48,7 @@ SILERO_STEP = 512  # the samples Silero reads at a time (32 ms)
 SILERO_CONTEXT = 64  # and the end of the step before, given with each step
 FULL_SCALE = np.float32(1 / 32768)  # 16-bit samples to Silero's -1 to 1
 WORD_START = "▁"  # how the keyword spotting model marks the start of a word
+LIVEKIT_FORMAT = "livekit-wakeword-v2"  # a model trained with livekit-wakeword 2: one streaming ONNX file
 
 
 def keywords_model(cache: Path | None = None) -> Path:
@@ -184,6 +189,51 @@ class Keywords:
         if self._folder is None:
             self._folder = keywords_model(self._cache)
         return KeywordWakeWord(spec, self._folder)
+
+
+def threshold(sensitivity: float) -> float:
+    """The score a trained model must reach for a `sensitivity` from 0 to 1: 0.9 - 0.8 s (0.9 to 0.1), 0.5 at the
+    middle, where livekit-wakeword calibrates its models. Higher wakes more easily."""
+    if not 0 <= sensitivity <= 1:
+        raise ValueError("a sensitivity is from 0 to 1")
+    return 0.9 - 0.8 * sensitivity
+
+
+class TrainedWakeWord(WakeWord):
+    """The household's word heard by the model trained for it (`spec.model`, format `LIVEKIT_FORMAT`): woken when its
+    score reaches `threshold(spec.sensitivity)`, that score sent with the wake. A `WakeEngines` engine as it is."""
+
+    # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio) with livekit-wakeword's hey_jarvis
+    # model: heard 0.12 s after the word ends, at the end of the model's 80 ms step.
+    delay_s = 0.3
+
+    def __init__(self, spec: WakeSpec) -> None:
+        if spec.model is None or spec.model.format != LIVEKIT_FORMAT:
+            raise ValueError(f"a trained wake word needs a {LIVEKIT_FORMAT} model")
+        import onnxruntime  # here, as in `SileroVad`; livekit.wakeword imports it too
+        from livekit.wakeword import WakeWordModel
+
+        self.word, self.threshold = spec.word, threshold(spec.sensitivity)
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = options.inter_op_num_threads = 1
+        model = WakeWordModel(sess_options=options)
+        model.load_model(spec.model.path, "word")  # raises ValueError for a file that is not such a model
+        self._model = model
+        self._down = Resampler(DETECTION_RATE)
+
+    def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
+        score = self._model.predict(np.frombuffer(self._down(pcm, sample_rate), np.int16))["word"]
+        if score < self.threshold:
+            return None
+        self._model.reset()  # heard once: the next wake needs the word said again
+        return Detection(self.word, round(score, 3))
+
+    def reset(self) -> None:
+        self._model.reset()
+        self._down = Resampler(DETECTION_RATE)
+
+
+ENGINES = {LIVEKIT_FORMAT: TrainedWakeWord}  # the engine of each model format that ships, for `WakeEngines(models=)`
 
 
 class SileroVad(VoiceActivity):
