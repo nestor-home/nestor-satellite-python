@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/nestor-home/nestor-satellite-python/compare/v0.13.0...v0.13.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* name livekit-wakeword models livekit-v2, as the core and the other SDKs do ([#101](https://github.com/nestor-home/nestor-satellite-python/issues/101)) ([8968122](https://github.com/nestor-home/nestor-satellite-python/commit/89681227080229d123bff4a020f3f78585ce138e))
+
 ## [0.13.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.12.0...v0.13.0) (2026-12-21)
 
 
