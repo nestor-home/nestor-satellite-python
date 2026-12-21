@@ -84,17 +84,20 @@ English is heard less well, and variants help.
 
 A model trained elsewhere for the household's word can be added in Nestor with its format. Engines are registered by
 format: a device fetches the model only when it has an engine for that format, checks its size and SHA-256 and keeps it
-by its digest. This SDK ships no such engine yet; without one, or when the model cannot be fetched, checked or loaded,
-the device spots the word by keywords and tells Nestor why.
+by its digest. This SDK runs `livekit-wakeword-v2` models, trained with
+[livekit-wakeword](https://github.com/livekit/livekit-wakeword) 2 (Apache-2.0): it wakes when the model's score reaches
+`0.9 - 0.8 s` (0.5 at the middle, where livekit-wakeword calibrates its models), and hears the word only, not its
+variants. For another format, or when the model cannot be fetched, checked or loaded, the device spots the word by
+keywords and tells Nestor why.
 
 ```python
 from nestor_satellite import WakeEngines, WakeSpec
-from nestor_satellite.detectors import Keywords, SileroVad
+from nestor_satellite.detectors import ENGINES, Keywords, SileroVad
 
 satellite = Satellite(
     ...,
     source=Microphone(),
-    wake=WakeEngines(Keywords()),  # Keywords(folder) for another sherpa-onnx model; models={"format": engine}
+    wake=WakeEngines(Keywords(), ENGINES),  # Keywords(folder): another sherpa-onnx model
     wake_word=WakeSpec("Richie", variants=("Ritchie",)),  # until Nestor gives its word
     vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
     body=MyBody(),  # MyBody.engaged(uses): Use.VOICE while awake, to show it
@@ -106,7 +109,7 @@ An engine is a function of a `WakeSpec` (word, variants, sensitivity and, for a 
 its format) that returns a `WakeWord`. With the extra installed, the command listens for the household's word;
 `--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
 `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
-line wakes it, another cuts it off. The extra brings sherpa-onnx for the word and ONNX Runtime for Silero VAD (MIT),
+line wakes it, another cuts it off. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
 whose 1.2 MB model ships in the SDK's wheel: a wheel cannot keep a file for an extra only. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 

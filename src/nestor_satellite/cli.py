@@ -132,7 +132,7 @@ def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
                                "sink": Speaker(device=_device(args.output_device)), "cues": cues}  # fmt: skip
     try:
-        from nestor_satellite.detectors import Keywords, SileroVad
+        from nestor_satellite.detectors import ENGINES, Keywords, SileroVad
     except ImportError as error:
         if own is not None or args.keywords_model:
             raise RuntimeError("a wake word needs `pip install nestor-satellite[wake]`") from error
@@ -140,7 +140,7 @@ def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     keywords = Path(args.keywords_model) if args.keywords_model else None
     if keywords is not None and not keywords.is_dir():
         raise ValueError(f"--keywords-model: no folder {keywords}")
-    return options | {"wake": WakeEngines(Keywords(keywords)), "vad": SileroVad(), "wake_word": own}
+    return options | {"wake": WakeEngines(Keywords(keywords), ENGINES), "vad": SileroVad(), "wake_word": own}
 
 
 def _own_word(args: argparse.Namespace) -> WakeSpec | None:

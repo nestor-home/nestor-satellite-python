@@ -1,21 +1,36 @@
 """The `wake` extra's engines on recorded speech (`tests/audio`, see its LICENSE), as a 48 kHz microphone gives it. The
-keyword spotting model is the SDK's default one, downloaded the way a satellite does."""
+keyword spotting model is the SDK's default one, downloaded the way a satellite does; the trained one is
+livekit-wakeword's published hey_jarvis model (Apache-2.0), downloaded once and checked."""
 
 import asyncio
+import hashlib
 import wave
 from array import array
 from pathlib import Path
 
+import httpx
 import pytest
 
-from nestor_satellite import AudioSource, Detection, WakeSpec, WakeWord, detectors
-from nestor_satellite.detectors import Keywords, KeywordWakeWord, SileroVad, keywords_model, spell, tuning
+from nestor_satellite import AudioSource, Detection, ModelFile, WakeSpec, WakeWord, detectors
+from nestor_satellite.detectors import (
+    LIVEKIT_FORMAT,
+    Keywords,
+    KeywordWakeWord,
+    SileroVad,
+    TrainedWakeWord,
+    keywords_model,
+    spell,
+    threshold,
+    tuning,
+)
 from nestor_satellite.i18n import Messages
 from nestor_satellite.resampling import Resampler
-from nestor_satellite.wake import DETECTION_RATE, ONSET, WakeGate
+from nestor_satellite.wake import DETECTION_RATE, ONSET, WakeGate, cache_dir
 
 AUDIO = Path(__file__).parent / "audio"
 FRAME = 960 * 2  # 20 ms at 48 kHz
+HEY_JARVIS = "https://github.com/livekit/livekit-wakeword/releases/download/v2.2.0/hey_jarvis.onnx"
+HEY_JARVIS_SHA256 = "8b554c50809888ac14f67fa21acc3bd85e58f5678ee4f2be5d0041f9a2e62843"
 
 
 def recorded(name: str, rate: int = 48_000) -> list[bytes]:
@@ -32,6 +47,18 @@ def recorded(name: str, rate: int = 48_000) -> list[bytes]:
 @pytest.fixture(scope="module")
 def keywords() -> Path:
     return keywords_model()  # downloaded once into the SDK's cache, as a satellite does
+
+
+@pytest.fixture(scope="module")
+def hey_jarvis() -> ModelFile:
+    """livekit-wakeword's model for "Hey Jarvis", as the core would serve one: downloaded once, checked."""
+    path = cache_dir() / "tests" / f"hey_jarvis-{HEY_JARVIS_SHA256[:12]}.onnx"
+    if not path.is_file():
+        model = httpx.get(HEY_JARVIS, follow_redirects=True, timeout=60).raise_for_status().content
+        assert hashlib.sha256(model).hexdigest() == HEY_JARVIS_SHA256
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(model)
+    return ModelFile(LIVEKIT_FORMAT, path)
 
 
 def word_end(frames: list[bytes]) -> int:
@@ -163,3 +190,34 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     lost = [i for i in range(after_word, end + 1) if loud(frames[i]) and frames[i] not in out]
     assert lost == [], "every sound after the word"
     assert [frames.index(pcm) for pcm in out if loud(pcm)] == sorted({frames.index(pcm) for pcm in out if loud(pcm)})
+
+
+@pytest.mark.parametrize("rate", [48_000, 44_100, 16_000])
+def test_the_word_its_model_was_trained_for_is_heard_once_right_after_it_is_said(
+    hey_jarvis: ModelFile, rate: int
+) -> None:
+    word = TrainedWakeWord(WakeSpec("Hey Jarvis", model=hey_jarvis))
+    frames = recorded("hey-jarvis-lights.wav", rate)
+    [(at, found)] = heard(word, frames, rate)
+    assert found.word == "Hey Jarvis" and found.score >= threshold(0.5)
+    assert word_end(frames) < at <= word_end(frames) + TrainedWakeWord.delay_s / 0.02, "within its delay"
+
+
+def test_a_trained_model_is_not_woken_by_other_sounds(hey_jarvis: ModelFile) -> None:
+    assert not heard(TrainedWakeWord(WakeSpec("Hey Jarvis", model=hey_jarvis)), recorded("garden.wav"))
+
+
+@pytest.mark.parametrize(("sensitivity", "score"), [(0.0, "0.900"), (0.5, "0.500"), (1.0, "0.100")])
+def test_the_sensitivity_sets_the_score_a_trained_model_must_reach_as_in_every_sdk(
+    sensitivity: float, score: str
+) -> None:
+    assert f"{threshold(sensitivity):.3f}" == score
+
+
+def test_a_model_of_another_format_or_not_a_streaming_model_is_refused(hey_jarvis: ModelFile, keywords: Path) -> None:
+    """Refused, the device spots the word by keywords instead (`nestor_satellite.wake_word`)."""
+    with pytest.raises(ValueError, match="needs a livekit-wakeword-v2 model"):
+        TrainedWakeWord(WakeSpec("Hey Jarvis", model=ModelFile("openwakeword", hey_jarvis.path)))
+    encoder = next(keywords.glob("encoder*.onnx"))
+    with pytest.raises(ValueError, match="not a streaming wake word model"):
+        TrainedWakeWord(WakeSpec("Hey Jarvis", model=ModelFile(LIVEKIT_FORMAT, encoder)))
