@@ -245,7 +245,7 @@ class Satellite:
         )
         self.body = body or Body()
         self._engagement = Engagement(self._engaged)
-        self._attention: Attention | None = None  # awake to the conversation, how far it turns to the person
+        self._attention = Attention.GLANCE  # as the body was last told it, awake to the conversation
         self._tools = offered
         self._text_display = text_display
         self._gate = (
@@ -390,12 +390,11 @@ class Satellite:
             self.body.attention(Attention.GLANCE)
             self._engagement.begin(Use.VOICE)
         else:
-            self._attention = None
             self._engagement.end(Use.VOICE)
 
     def _attend(self, attention: Attention) -> None:
         """`intent.attention`: told to the body when it changes while awake; asleep, it no longer applies."""
-        if self._attention is not None and attention is not self._attention:
+        if Use.VOICE in self._engagement.uses and attention is not self._attention:
             self._attention = attention
             self.body.attention(attention)
 
@@ -414,9 +413,7 @@ class Satellite:
             return
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
-        from nestor_satellite.resampling import resample  # the voice extra is there: a speaker needs it
-
-        self._sink.cue(resample(pcm, rate, self._sink.sample_rate))
+        self._sink.cue(_resampled(pcm, rate, self._sink.sample_rate))
 
     def _cue(self, meaning: Meaning) -> None:
         """`intent.acknowledge`'s sound for `meaning`, one of `cues`."""
@@ -732,6 +729,12 @@ def _sound(name: str, rate: int) -> bytes:
     from nestor_satellite.speech import sound  # the voice extra is there: a speaker needs it
 
     return sound(name, rate)
+
+
+def _resampled(pcm: bytes, sample_rate: int, rate: int) -> bytes:
+    from nestor_satellite.resampling import resample  # the voice extra is there: a speaker needs it
+
+    return resample(pcm, sample_rate, rate)
 
 
 def _feed(camera: Camera) -> "CameraFeed":
