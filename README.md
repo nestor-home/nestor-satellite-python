@@ -84,7 +84,7 @@ English is heard less well, and variants help.
 
 A model trained elsewhere for the household's word can be added in Nestor with its format. Engines are registered by
 format: a device fetches the model only when it has an engine for that format, checks its size and SHA-256 and keeps it
-by its digest. This SDK runs `livekit-wakeword-v2` models, trained with
+by its digest. This SDK runs `livekit-v2` models, trained with
 [livekit-wakeword](https://github.com/livekit/livekit-wakeword) 2 (Apache-2.0): it wakes when the model's score reaches
 `0.9 - 0.8 s` (0.5 at the middle, where livekit-wakeword calibrates its models), and hears the word only, not its
 variants. For another format, or when the model cannot be fetched, checked or loaded, the device spots the word by
