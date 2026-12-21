@@ -32,8 +32,6 @@ from typing import cast
 
 import httpx
 import numpy as np
-import onnxruntime
-from livekit.wakeword import WakeWordModel
 from sherpa_onnx import KeywordSpotter
 
 from nestor_satellite.resampling import Resampler
@@ -213,6 +211,9 @@ class TrainedWakeWord(WakeWord):
     def __init__(self, spec: WakeSpec) -> None:
         if spec.model is None or spec.model.format != LIVEKIT_FORMAT:
             raise ValueError(f"a trained wake word needs a {LIVEKIT_FORMAT} model")
+        import onnxruntime  # here, as in `SileroVad`; livekit.wakeword imports it too
+        from livekit.wakeword import WakeWordModel
+
         self.word, self.threshold = spec.word, threshold(spec.sensitivity)
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
