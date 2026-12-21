@@ -407,10 +407,10 @@ class Satellite:
     def cue(self, pcm: bytes, rate: int) -> None:
         """Play a short sound of the device's own (`pcm`, 16-bit mono at `rate`), as the acknowledgements' sounds play:
         between two frames of the core's voice, cutting the cue before it, at the device's volume, only on a speaker
-        the household allowed, never over what the recorded voice says or a call. Call it from the satellite's event
-        loop (a `Body` method); returns at once."""
-        if self._sink is None or not self._allows(AUDIO_PLAYBACK):
-            return
+        the household allowed (nothing before the core's welcome), never over what the recorded voice says or a call.
+        Call it from the satellite's event loop (a `Body` method); returns at once."""
+        if self._sink is None or self.welcome is None or not self._allows(AUDIO_PLAYBACK):
+            return  # before the welcome, nothing says the household allowed it
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
         self._sink.cue(_resampled(pcm, rate, self._sink.sample_rate))

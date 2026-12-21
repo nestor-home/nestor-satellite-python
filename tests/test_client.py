@@ -594,12 +594,14 @@ async def test_a_sound_of_the_devices_own_plays_brought_to_the_speakers_rate(tmp
     async with Core().serving() as core:
         uri = await core.enrollment([AUDIO_PLAYBACK] if allowed else [EXPRESSION])
         device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, display=Screen())
+        sound = array("h", [8000] * 1600).tobytes()  # 0.2 s at 8 kHz
+        device.cue(sound, 8000)  # before the welcome: nothing says the household allows it
         async with running(device):
             await core.next_link()
             async with asyncio.timeout(5):
                 while device.welcome is None:
                     await asyncio.sleep(0.01)
-            device.cue(array("h", [8000] * 1600).tobytes(), 8000)  # 0.2 s at 8 kHz
+            device.cue(sound, 8000)
             await asyncio.sleep(0.5)
     played = array("h", bytes(sink.played))
     assert abs(sum(abs(s - 8000) < 800 for s in played) - 3200) < 100 if allowed else not any(played)
