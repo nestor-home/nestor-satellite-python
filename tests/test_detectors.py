@@ -13,12 +13,15 @@ import pytest
 
 from nestor_satellite import AudioSource, Detection, ModelFile, WakeSpec, WakeWord, detectors
 from nestor_satellite.detectors import (
+    KEYWORDS_DELAY_S,
     LIVEKIT_FORMAT,
+    TRAINED_DELAY_S,
     Keywords,
     KeywordWakeWord,
     SileroVad,
     TrainedWakeWord,
     keywords_model,
+    span,
     spell,
     threshold,
     tuning,
@@ -80,7 +83,7 @@ def test_any_word_is_spotted_once_right_after_it_is_said(keywords: Path, rate: i
     frames = recorded("hey-jarvis-lights.wav", rate)
     [(at, found)] = heard(word, frames, rate)
     assert (found.word, found.score) == ("Hey Jarvis", 0.25)
-    assert word_start(frames) >= at - KeywordWakeWord.span_s / 0.02 and at > word_end(frames), "the word whole"
+    assert word_start(frames) >= at - word.span_s / 0.02 and at > word_end(frames), "the word whole"
 
 
 def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
@@ -91,6 +94,19 @@ def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
 def test_other_speech_or_another_word_does_not_wake_it(keywords: Path) -> None:
     assert not heard(KeywordWakeWord(WakeSpec("hey jarvis"), keywords), recorded("garden.wav"))
     assert not heard(KeywordWakeWord(WakeSpec("Nestor"), keywords), recorded("hey-jarvis-lights.wav"))
+
+
+@pytest.mark.parametrize(
+    ("spec", "keywords_s", "trained_s"),
+    [(WakeSpec("Richie"), "1.280", "1.130"), (WakeSpec("Hey Jarvis"), "1.670", "1.520"),
+     (WakeSpec("Richie", variants=("Ritchie", "Hey Richie")), "1.670", "1.520")],
+    ids=["a short word", "two words, letters only", "its longest spelling"],
+)  # fmt: skip
+def test_the_word_sent_whole_spans_its_longest_spelling_as_in_every_sdk(
+    spec: WakeSpec, keywords_s: str, trained_s: str
+) -> None:
+    """The engine's delay (0.5 s spotted, 0.35 s trained) plus 0.13 s a letter of the longest spelling."""
+    assert (f"{span(spec, KEYWORDS_DELAY_S):.3f}", f"{span(spec, TRAINED_DELAY_S):.3f}") == (keywords_s, trained_s)
 
 
 @pytest.mark.parametrize(
@@ -202,7 +218,7 @@ def test_the_word_its_model_was_trained_for_is_heard_once_right_after_it_is_said
     frames = recorded("hey-jarvis-lights.wav", rate)
     [(at, found)] = heard(word, frames, rate)
     assert found.word == "Hey Jarvis" and found.score >= threshold(0.5)
-    assert word_start(frames) >= at - TrainedWakeWord.span_s / 0.02 and at > word_end(frames), "the word whole"
+    assert word_start(frames) >= at - word.span_s / 0.02 and at > word_end(frames), "the word whole"
 
 
 def test_a_trained_model_is_not_woken_by_other_sounds(hey_jarvis: ModelFile) -> None:

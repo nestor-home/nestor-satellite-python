@@ -91,6 +91,19 @@ def tuning(sensitivity: float) -> tuple[float, float]:
     return 0.5 + sensitivity, 0.45 - 0.4 * sensitivity
 
 
+SECONDS_PER_LETTER = 0.13  # a slow speaker: "Hey Jarvis" took 0.82 s for 9 letters, "Richie" 0.51 to 0.63 s for 6
+KEYWORDS_DELAY_S = 0.5  # spotted 0.42 s after "Hey Jarvis" ends on the recording of tests/audio
+TRAINED_DELAY_S = 0.35  # a trained model: from 0.16 s before its word ends to 0.33 s after (synthetic voices)
+
+
+def span(spec: WakeSpec, delay_s: float) -> float:
+    """How far before its detection a word may begin (`WakeWord.span_s`), the same in every Nestor SDK: the engine's
+    delay after the word ends, plus `SECONDS_PER_LETTER` for each letter of the longest spelling (spaces and punctuation
+    are not said). Rather long than short: the core takes off what was said before the word."""
+    letters = max(sum(c.isalpha() for c in spelling) for spelling in (spec.word, *spec.variants))
+    return delay_s + SECONDS_PER_LETTER * letters
+
+
 def spell(word: str, tokens: Path) -> str:
     """`word` in the model's pieces (`tokens.txt`: a piece and its id a line): accents dropped, upper-cased, split into
     words at spaces and at punctuation other than an apostrophe ("Jean-Luc" is JEAN and LUC), each word marked as one
@@ -133,14 +146,10 @@ class KeywordWakeWord(WakeWord):
     """A word and its variants spotted by sherpa-onnx. It tells no probability, only that every piece of a spelling
     cleared its threshold: that threshold is the score sent with the wake, a lower bound."""
 
-    # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio): spotted 1.24 s after the word begins
-    # (0.42 s after it ends). A longer word or phrase of the household still fits.
-    span_s = 1.5
-
     def __init__(self, spec: WakeSpec, folder: Path) -> None:
         """`folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in ONNX, the int8 ones when
         there are both, and `tokens.txt`)."""
-        self.word = spec.word
+        self.word, self.span_s = spec.word, span(spec, KEYWORDS_DELAY_S)
         tokens = folder / "tokens.txt"
         if not tokens.is_file():
             raise ValueError(f"{folder} is not a keyword spotting model: no tokens.txt")
@@ -204,18 +213,13 @@ class TrainedWakeWord(WakeWord):
     """The household's word heard by the model trained for it (`spec.model`, format `LIVEKIT_FORMAT`): woken when its
     score reaches `threshold(spec.sensitivity)`, that score sent with the wake. A `WakeEngines` engine as it is."""
 
-    # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio) with livekit-wakeword's hey_jarvis
-    # model: heard 0.94 s after the word begins. A model trained for a two-syllable word, on synthetic voices, said
-    # alone or in one breath with a request: from 0.16 s before its end to 0.33 s after, words of 0.51 to 0.63 s.
-    span_s = 1.2
-
     def __init__(self, spec: WakeSpec) -> None:
         if spec.model is None or spec.model.format != LIVEKIT_FORMAT:
             raise ValueError(f"a trained wake word needs a {LIVEKIT_FORMAT} model")
         import onnxruntime  # here, as in `SileroVad`; livekit.wakeword imports it too
         from livekit.wakeword import WakeWordModel
 
-        self.word, self.threshold = spec.word, threshold(spec.sensitivity)
+        self.word, self.threshold, self.span_s = spec.word, threshold(spec.sensitivity), span(spec, TRAINED_DELAY_S)
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = options.inter_op_num_threads = 1
         model = WakeWordModel(sess_options=options)

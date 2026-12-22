@@ -7,7 +7,7 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
   `VoiceActivity`, its word counts only if speech was heard in the second before it (`WORD_AFTER_SPEECH_S`): a word is
   spoken, and a detector scoring high on a noise, music or silence does not wake it.
 - W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: woken by its word,
-  first the word whole (what it heard for the detector's `span_s`: where a word ends cannot be told from when it is
+  first the word whole (what it heard for the word's `span_s`: where a word ends cannot be told from when it is
   detected, so the word is sent and the core takes it off the start of what it hears), skipping its silent frames until
   the stream is back to real time (to the voice activity's own delay: `ONSET`).
 - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the audio.
