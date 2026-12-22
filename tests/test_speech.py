@@ -60,7 +60,7 @@ def test_each_meaning_of_an_acknowledgement_has_its_own_short_sound_in_the_clips
             assert (recorded.getnchannels(), recorded.getsampwidth(), recorded.getframerate()) == (1, 2, 16_000)
             assert speech.sound(meaning, 16_000) == recorded.readframes(recorded.getnframes())
         assert 0 < len(speech.sound(meaning, 16_000)) / 2 / 16_000 <= 0.3, "a cue, not a sentence"
-    assert len({speech.sound(meaning, 16_000) for meaning in Meaning}) == 3, "each meaning heard apart"
+    assert len({speech.sound(meaning, 16_000) for meaning in Meaning}) == len(Meaning), "each meaning heard apart"
     with pytest.raises(ValueError, match="no recorded sound"):
         speech.sound("core-unreachable-spoken", 16_000)
 

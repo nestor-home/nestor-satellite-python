@@ -39,7 +39,7 @@ from nestor_satellite.codes import InvalidEnrollment
 from nestor_satellite.engaged import Use
 from nestor_satellite.i18n import Messages
 from nestor_satellite.pairing import PairingFailed, TokenStore
-from nestor_satellite.protocol import Device, Manifest, Meaning, ProtocolError
+from nestor_satellite.protocol import Device, Manifest, ProtocolError
 from nestor_satellite.wake import WakeEngines, WakeSpec
 from nestor_satellite.wire import TYPED_MAX
 
@@ -86,7 +86,7 @@ def parse(argv: Sequence[str] | None = None) -> argparse.Namespace:
 def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | None = None) -> None:
     """The arguments of a satellite's microphone and speaker, for any command built on the SDK: `--wake-word` (by
     default `wake_word`), `--wake-variants`, `--wake-sensitivity`, `--keywords-model`, `--enter-to-talk`,
-    `--no-heard-cue`, `--input-device`, `--output-device`. `audio_options` reads them."""
+    `--input-device`, `--output-device`. `audio_options` reads them."""
     default = f"{wake_word!r} by default" if wake_word else "none by default"
     parser.add_argument(
         "--wake-word",
@@ -111,11 +111,6 @@ def add_audio_arguments(parser: argparse.ArgumentParser, *, wake_word: str | Non
     parser.add_argument(
         "--enter-to-talk", action="store_true", help="an empty line on stdin wakes it, another cuts it off"
     )
-    parser.add_argument(
-        "--no-heard-cue",
-        action="store_true",
-        help="play no sound when Nestor heard a request and works on it (the sounds of done and failed stay)",
-    )
     parser.add_argument("--input-device", help="PortAudio input device, name or index (default: the system's)")
     parser.add_argument("--output-device", help="PortAudio output device, name or index (default: the system's)")
 
@@ -128,9 +123,8 @@ def audio_options(args: argparse.Namespace) -> dict[str, Any]:
     own = _own_word(args)
     from nestor_satellite.devices import Microphone, Speaker
 
-    cues = [m for m in Meaning if not (args.no_heard_cue and m is Meaning.HEARD)]
     options: dict[str, Any] = {"source": Microphone(device=_device(args.input_device)),
-                               "sink": Speaker(device=_device(args.output_device)), "cues": cues}  # fmt: skip
+                               "sink": Speaker(device=_device(args.output_device))}  # fmt: skip
     try:
         from nestor_satellite.detectors import ENGINES, Keywords, SileroVad
     except ImportError as error:

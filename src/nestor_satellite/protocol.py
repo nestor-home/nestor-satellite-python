@@ -60,7 +60,6 @@ class Expression(StrEnum):
 class Meaning(StrEnum):
     """What an `intent.acknowledge` shows of a turn, briefly and never with speech."""
 
-    HEARD = "heard"  # the turn was heard and the assistant is at work on it (again, when its first words are slow)
     DONE = "done"  # a quick action asked aloud was done, and nothing is said of it
     FAILED = "failed"  # the assistant could not answer: no words will come
 

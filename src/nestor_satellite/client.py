@@ -158,7 +158,7 @@ class Satellite:
         they need `pip install nestor-satellite[voice]`. Every WebRTC connection reaches the core through the ICE
         servers the core gives (R1), never servers of the device's own.
         `cues`: what the `sink` plays a short sound for when the core acknowledges a turn (`intent.acknowledge`): all
-        meanings by default; leave `Meaning.HEARD` out for a device that stays silent while the assistant works.
+        meanings by default.
         The microphone goes to the core only while the device is awake: from the household's wake word heard on the
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
