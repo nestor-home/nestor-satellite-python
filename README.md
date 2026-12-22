@@ -46,8 +46,8 @@ class Led(Body):
 
     def acknowledge(self, meaning):
         # heard: at work on it; done: a quick action, nothing will be said; failed: no answer will come.
-        # The SDK also plays a short sound for it on the speaker.
-        print({Meaning.HEARD: "tilt", Meaning.DONE: "nod", Meaning.FAILED: "shake"}[meaning])
+        # The SDK plays a short sound for it on the speaker; without one, a light shows it.
+        print("acknowledged:", meaning)
 
 
 satellite = Satellite(
