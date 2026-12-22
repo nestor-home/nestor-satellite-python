@@ -43,7 +43,7 @@ class Led(Body):
         print("busy:", sorted(uses))
 
     def acknowledge(self, meaning):
-        # heard: at work on it; done: a quick action, nothing will be said; failed: no answer will come.
+        # done: a quick action, nothing will be said; failed: no answer will come.
         # The SDK plays a short sound for it on the speaker; without one, a light shows it.
         print("acknowledged:", meaning)
 
@@ -162,12 +162,11 @@ taken and `Use.TOOL` while one of its tools runs. A robot raises its head while 
 occupies it, and rests once nothing does. A wake alone is a light, quick sign (the device woke for one request); when Nestor answers a second turn in the
 same wake, `Use.CONVERSATION` joins `Use.VOICE` for full attention (head up, following the person), and both end
 together. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
-`Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
+`Meaning.DONE` (a quick
 action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
-will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising
-chime, two low notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a
-call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command
-line leaves out `HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK
+will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a rising chime, two low
+notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a call or what
+the device says by itself. `cues` picks the meanings heard on the speaker; the body is told every one. The SDK
 declares `device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and
 Nestor sends acknowledgements only to a device allowed it.
 

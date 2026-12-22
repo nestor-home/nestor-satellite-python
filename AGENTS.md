@@ -82,7 +82,7 @@ tests/            behaviour tests, including the server's black-box conformance 
    scripts/voice.py` from `device-code-spoken` and the sentences of `speech.SENTENCES`: change them, record
    again, measure with `scripts/voice_bench.py`, then copy `voice/` to the TypeScript and Rust SDKs. Only voices whose
    licence allows redistribution, written in `voice/LICENSE`. The sounds of `speech.SOUNDS` (one for each meaning of
-   `intent.acknowledge`: `heard`, `done`, `failed`) are synthesised by the same script, under CC0; `--sounds` makes
+   `intent.acknowledge`: `done`, `failed`) are synthesised by the same script, under CC0; `--sounds` makes
    them again without recording the clips.
 8. **Voice is an extra.** The base package (pairing, link, text, intents, observations) never imports
    aiortc or PyAV (tested): `webrtc.py`, `video.py` and `speech.py` are imported only when a source,

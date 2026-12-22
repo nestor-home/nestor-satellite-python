@@ -104,11 +104,6 @@ def bells(
     return (sound * (peak * 32767 / np.abs(sound).max())).astype(np.int16).tobytes()
 
 
-def heard() -> bytes:
-    """One soft note (D5), gently attacked and quickly gone: the assistant is at work, quieter than the others."""
-    return bells(0.16, ((0.0, 587.33),), decay_s=0.04, attack_s=0.015, peak=0.3)
-
-
 def done() -> bytes:
     """Two soft bell notes going up a fifth (A5, then E6), each fading out: short, and never mistaken for speech."""
     return bells(0.22, ((0.0, 880.0), (0.07, 1318.5)), decay_s=0.045, attack_s=0.004, peak=0.5)
@@ -119,7 +114,7 @@ def failed() -> bytes:
     return bells(0.3, ((0.0, 329.63), (0.1, 261.63)), decay_s=0.06, attack_s=0.004, peak=0.5)
 
 
-SYNTHESISED = {"heard": heard, "done": done, "failed": failed}
+SYNTHESISED = {"done": done, "failed": failed}
 
 
 def name(text: str) -> str:
@@ -186,8 +181,8 @@ The clips are shared under the Creative Commons Attribution 4.0 International li
 (https://creativecommons.org/licenses/by/4.0/). Attribution: "Voice: Kokoro-82M (hexgrad),
 French voice trained on the SIWIS French Speech Synthesis Database (Honnet et al., 2017)."
 
-heard.wav, done.wav and failed.wav, the sounds played when Nestor acknowledges a turn (heard, a quick
-action done, no answer), are synthesised by the same script (sine notes, no recording) and dedicated to
+done.wav and failed.wav, the sounds played when Nestor acknowledges a turn (a quick action done, no
+answer), are synthesised by the same script (sine notes, no recording) and dedicated to
 the public domain under CC0 1.0
 (https://creativecommons.org/publicdomain/zero/1.0/).
 """

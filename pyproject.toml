@@ -71,7 +71,7 @@ dev = [
     "ruff==0.17.8",
     "ty==1.5.0",
     # The server, for its black-box conformance suite and its schemas. Tests only: the SDK never imports it.
-    "nestor-home[voice,media]==0.25.0",
+    "nestor-home[voice,media]==0.26.0",
     "segno==1.6.6",
     "pytest-randomly==5.1.0",
     "lefthook==2.3.3",

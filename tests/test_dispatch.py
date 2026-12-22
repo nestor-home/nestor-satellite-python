@@ -58,13 +58,13 @@ def test_an_acknowledgement_reaches_the_body_and_the_cue_with_its_meaning_and_a_
     cued: list[Meaning] = []
     called: list[wire.ToolCallIntent] = []
     inbox, body, sent = dispatcher(cue=cued.append, tool=called.append)
-    for id, meaning in zip("abc", ("heard", "done", "failed"), strict=True):
+    for id, meaning in zip("ab", ("done", "failed"), strict=True):
         inbox.handle(raw("intent.acknowledge", {"meaning": meaning}, id))
-    inbox.handle(raw("intent.tool.call", {"call_id": "c-1", "name": "nod", "arguments": {}}, "d"))
-    meanings = [Meaning.HEARD, Meaning.DONE, Meaning.FAILED]
+    inbox.handle(raw("intent.tool.call", {"call_id": "c-1", "name": "nod", "arguments": {}}, "c"))
+    meanings = [Meaning.DONE, Meaning.FAILED]
     assert [m for c, m in body.calls if c == "acknowledge"] == meanings and cued == meanings
     assert called == [wire.ToolCallIntent("c-1", "nod", {})]
-    assert [m["payload"]["of"] for m in sent] == ["a", "b", "c", "d"], "acknowledged at once, the result comes later"
+    assert [m["payload"]["of"] for m in sent] == ["a", "b", "c"], "acknowledged at once, the result comes later"
 
 
 def test_the_welcome_is_handed_back_without_an_ack() -> None:
@@ -106,7 +106,7 @@ def test_the_default_body_ignores_everything() -> None:
     inbox = Dispatcher(Body(), lambda _m: None)
     intents = [("intent.behavior", {"behavior": "idle"}), ("intent.expression", {"expression": "sigh"}),
                ("intent.beat", {}), ("intent.identify", {}), ("intent.text", {"text": "Bonjour."}),
-               ("intent.acknowledge", {"meaning": "heard"}),
+               ("intent.acknowledge", {"meaning": "done"}),
                ("intent.tool.call", {"call_id": "c", "name": "nod", "arguments": {}})]  # fmt: skip
     for kind, payload in intents:
         assert inbox.handle(raw(kind, payload)) is None

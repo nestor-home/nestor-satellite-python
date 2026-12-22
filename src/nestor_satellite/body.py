@@ -30,10 +30,10 @@ class Body:
         """The link to the core came up (welcomed) or went down."""
 
     def acknowledge(self, meaning: Meaning) -> None:
-        """What became of a turn, without a word: `HEARD`, the assistant is at work on it (it may come again when the
-        answer is slow); `DONE`, a quick action was done and nothing will be said; `FAILED`, the assistant could not
-        answer and no words will come. With a speaker, the SDK plays its short sound (see `Satellite`'s `cues`), and
-        the body's movements stay those of the conversation; without one, a light or a small sign shows it."""
+        """What became of a turn, without a word: `DONE`, a quick action was done and nothing will be said; `FAILED`,
+        the assistant could not answer and no words will come. With a speaker, the SDK plays its short sound (see
+        `Satellite`'s `cues`), and the body's movements stay those of the conversation; without one, a light or a small
+        sign shows it."""
 
     def engaged(self, uses: frozenset[Use]) -> None:
         """What occupies the device changed: `uses` is the whole set now (awake to the voice, a conversation going

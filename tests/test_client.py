@@ -616,9 +616,9 @@ class Showing(Body):
 @pytest.mark.parametrize(
     ("allowed", "cues", "heard"),
     [([AUDIO_PLAYBACK], tuple(Meaning), list(Meaning)),
-     ([AUDIO_PLAYBACK], (Meaning.DONE, Meaning.FAILED), [Meaning.DONE, Meaning.FAILED]),
+     ([AUDIO_PLAYBACK], (Meaning.FAILED,), [Meaning.FAILED]),
      ([EXPRESSION], tuple(Meaning), [])],
-    ids=["a speaker allowed", "a speaker silent while the assistant works", "a body only"],
+    ids=["a speaker allowed", "a speaker that only says it failed", "a body only"],
 )  # fmt: skip
 async def test_each_acknowledgement_is_shown_by_the_body_and_heard_as_its_own_sound_on_a_speaker_allowed(
     tmp_path: Path, allowed: list[str], cues: tuple[Meaning, ...], heard: list[Meaning]

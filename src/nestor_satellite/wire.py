@@ -273,8 +273,7 @@ class ToolCallIntent:
 @dataclass(frozen=True, slots=True)
 class AcknowledgeIntent:
     """Show what `meaning` says of the turn, briefly and never with speech, by a sound on a device that plays audio:
-    `heard`, the assistant is at work on it (again when its first words are slow); `done`, a quick action was done and
-    nothing is said of it; `failed`, the assistant could not answer."""
+    `done`, a quick action was done and nothing is said of it; `failed`, the assistant could not answer."""
 
     meaning: Meaning
 

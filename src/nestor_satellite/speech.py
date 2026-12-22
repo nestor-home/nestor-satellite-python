@@ -26,7 +26,7 @@ from nestor_satellite.resampling import Resampler
 
 MESSAGE = "device-code-spoken"
 SENTENCES = ("core-unreachable-spoken",)  # said whole, each from one clip
-SOUNDS = ("heard", "done", "failed")  # `intent.acknowledge`'s meanings, the same in every language: scripts/voice.py
+SOUNDS = ("done", "failed")  # `intent.acknowledge`'s meanings, the same in every language: scripts/voice.py
 SLOT = "\x00"  # where the digits go, when the sentence is cut into clips
 _STRIP = ".,;:!?…⁨⁩"  # around a piece of text: punctuation and Fluent's isolation marks
 
