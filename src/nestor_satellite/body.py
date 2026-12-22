@@ -42,6 +42,6 @@ class Body:
 
     def attention(self, attention: Attention) -> None:
         """How far to turn to the person while awake to the conversation: `GLANCE` as it wakes, just before `engaged`
-        holds `Use.VOICE` (a light, quick sign: it woke for one request and may sleep again at once), then
-        `CONVERSATION` when the exchange goes on (full attention: head up, following the person). Sleep ends it, through
-        `engaged`; the next wake starts at `GLANCE` again. A body that ignores it shows `Use.VOICE` alone."""
+        holds `Use.VOICE` (a light, quick sign: it woke for one request), then `CONVERSATION` as the answer to a second
+        turn begins (full attention: head up, following the person). Sleep ends it, through `engaged`; the next wake
+        starts at `GLANCE` again. A body that ignores it shows `Use.VOICE` alone."""

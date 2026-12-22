@@ -67,10 +67,10 @@ class Meaning(StrEnum):
 
 class Attention(StrEnum):
     """How far the device turns to the person since it woke (`intent.attention`): a wake starts at a glance, and the
-    core makes it a conversation at most once, when the exchange goes on. Sleep ends it."""
+    core makes it a conversation at most once, as it answers a second turn. Sleep ends it."""
 
-    GLANCE = "glance"  # woke for one request: a light, quick sign, ready to sleep again
-    CONVERSATION = "conversation"  # the exchange goes on: full attention (head up, following the person)
+    GLANCE = "glance"  # woke for one request: a light, quick sign
+    CONVERSATION = "conversation"  # a second turn is answered: full attention (head up, following the person)
 
 
 class UpdateState(StrEnum):

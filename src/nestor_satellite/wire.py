@@ -215,8 +215,8 @@ class ListenIntent:
 
 @dataclass(frozen=True, slots=True)
 class SleepIntent:
-    """Back to sleep (W4), whatever the reason the core gives (`ended`, `no_speech`, `done`): the device has nothing to
-    do with it."""
+    """Back to sleep (W4), whatever the reason the core gives (`ended`, `no_speech`): the device has nothing to do with
+    it."""
 
 
 type WakeIntent = ListenIntent | SleepIntent
@@ -282,7 +282,7 @@ class AcknowledgeIntent:
 
 @dataclass(frozen=True, slots=True)
 class AttentionIntent:
-    """How far the device turns to the person, awake: the core sends `conversation` when the exchange goes on."""
+    """How far the device turns to the person, awake: the core sends `conversation` as it answers a second turn."""
 
     attention: Attention
 

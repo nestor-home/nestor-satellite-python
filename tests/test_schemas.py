@@ -145,7 +145,6 @@ SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credentia
      ("intent.acknowledge", {"meaning": "failed"}, wire.AcknowledgeIntent(Meaning.FAILED)),
      ("intent.sleep", {"reason": "ended"}, wire.SleepIntent()),
      ("intent.sleep", {"reason": "no_speech"}, wire.SleepIntent()),
-     ("intent.sleep", {"reason": "done"}, wire.SleepIntent()),
      ("intent.attention", {"attention": "glance"}, wire.AttentionIntent(Attention.GLANCE)),
      ("intent.attention", {"attention": "conversation"}, wire.AttentionIntent(Attention.CONVERSATION)),
      ("welcome", {"device_id": "d", "room": "salon", "capabilities": ["audio.capture"],
@@ -159,7 +158,7 @@ SERVERS = (wire.IceServer(tuple(TURN["urls"]), TURN["username"], TURN["credentia
       wire.Welcome("d", "salon", frozenset(), ice=SERVERS)),
      ("intent.ice", {"servers": [TURN, STUN]}, wire.IceIntent(SERVERS)),
      ("intent.ice", {"servers": []}, wire.IceIntent(()))],
-    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech", "sleep, done",
+    ids=["a tool call", "an acknowledgement", "sleep, ended", "sleep, no speech",
          "a glance", "a conversation", "welcome with the household's word",
          "a new word", "welcome with its ICE servers", "new ICE servers", "no ICE servers any more"],
 )  # fmt: skip
