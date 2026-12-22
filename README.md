@@ -39,10 +39,8 @@ class Led(Body):
         print("blink!")  # a person is telling devices apart
 
     def engaged(self, uses):
-        print("busy:", sorted(uses))  # voice, call, live, snapshot, tool: raise the head while not empty
-
-    def attention(self, attention):
-        print("attention:", attention)  # glance as it wakes: peek; conversation: head up, follow the person
+        # voice: a glance; conversation, call, live, snapshot, tool: head up. At rest once empty.
+        print("busy:", sorted(uses))
 
     def acknowledge(self, meaning):
         # heard: at work on it; done: a quick action, nothing will be said; failed: no answer will come.
@@ -160,11 +158,9 @@ reads no IPv6 address: it leaves such an address aside.
 What occupies the device reaches the body as one set, each time it changes: `Body.engaged(uses)`, with `Use.VOICE`
 while awake, `Use.CALL` and `Use.LIVE` during a call or while a person watches, `Use.SNAPSHOT` while a picture is
 taken and `Use.TOOL` while one of its tools runs. A robot raises its head while the set is not empty and lowers it once
-it is. Each wake starts at a glance: `Body.attention(Attention.GLANCE)` comes just before `Use.VOICE`, for a light,
-quick sign (the device woke for one request). When Nestor answers a second turn in the same wake, it makes it a
-conversation, once: `Body.attention(Attention.CONVERSATION)`, for full
-attention (head up, following the person). Sleep ends it through `engaged`. A body that ignores it shows `Use.VOICE`
-alone. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
+it is. A wake alone is a light, quick sign (the device woke for one request); when Nestor answers a second turn in the
+same wake, `Use.CONVERSATION` joins `Use.VOICE` for full attention (head up, following the person), and both end
+together. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
 `Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
 action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
 will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising

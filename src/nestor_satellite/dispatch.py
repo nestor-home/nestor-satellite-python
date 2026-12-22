@@ -11,7 +11,7 @@ from typing import Any
 
 from nestor_satellite import wire
 from nestor_satellite.body import Body
-from nestor_satellite.protocol import Attention, Meaning, ProtocolError
+from nestor_satellite.protocol import Meaning, ProtocolError
 
 logger = logging.getLogger(__name__)
 
@@ -33,7 +33,7 @@ class Dispatcher:
         ice: Callable[[tuple[wire.IceServer, ...]], None] | None = None,
         tool: Callable[[wire.ToolCallIntent], None] | None = None,
         cue: Callable[[Meaning], None] | None = None,
-        attention: Callable[[Attention], None] | None = None,
+        attention: Callable[[], None] | None = None,
     ) -> None:
         self.body = body
         self._reply = reply
@@ -91,9 +91,9 @@ class Dispatcher:
                 self.body.acknowledge(meaning)
                 if self._cue is not None:
                     self._cue(meaning)
-            case wire.AttentionIntent(attention=attention):
+            case wire.AttentionIntent():
                 if self._attention is not None:
-                    self._attention(attention)
+                    self._attention()
             case _:  # the last intent: a beat
                 self.body.beat()
         self._reply(wire.ack(received.id))

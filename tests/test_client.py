@@ -32,7 +32,6 @@ from nestor_satellite import (
     TEXT_INPUT,
     TOOLS,
     VIDEO_CAPTURE,
-    Attention,
     Body,
     Camera,
     CapabilityNotAllowed,
@@ -554,19 +553,8 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
     assert body.sets == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
 
 
-class Attending(Body):
-    def __init__(self) -> None:
-        self.shown: list[object] = []
-
-    def attention(self, attention: Attention) -> None:
-        self.shown.append(attention)
-
-    def engaged(self, uses: frozenset[Use]) -> None:
-        self.shown.append(uses)
-
-
-async def test_each_wake_starts_at_a_glance_and_the_core_turns_it_into_a_conversation(tmp_path: Path) -> None:
-    body = Attending()
+async def test_the_core_turns_a_wake_into_a_conversation_that_ends_with_it(tmp_path: Path) -> None:
+    body = Engaged()
     async with Core(voice=True).serving() as core:
         device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
                         display=Screen(), body=body)  # fmt: skip
@@ -578,14 +566,14 @@ async def test_each_wake_starts_at_a_glance_and_the_core_turns_it_into_a_convers
                 assert device.wake()
                 await link.next_of("observation.wake")
                 for again in range(2):
-                    await link.send_raw("intent.attention", {"attention": "conversation"}, f"talk-{wake}-{again}")
+                    await link.send_raw("intent.attention", {}, f"talk-{wake}-{again}")
                     await link.next_of("ack")
                 await link.send(server.SleepIntent(reason=SleepReason.ENDED), id=f"sleep-{wake}")
                 await link.next_of("ack")
-            await link.send_raw("intent.attention", {"attention": "conversation"}, "asleep")
+            await link.send_raw("intent.attention", {}, "asleep")
             assert (await link.next_of("ack"))["payload"] == {"of": "asleep"}
-    once = [Attention.GLANCE, {Use.VOICE}, Attention.CONVERSATION, set()]
-    assert body.shown == once * 2, "the glance before the voice engages it; a conversation once, and only awake"
+    once = [{Use.VOICE}, {Use.VOICE, Use.CONVERSATION}, set()]
+    assert body.sets == once * 2, "a conversation once, only awake, ended with the voice in one change"
 
 
 @pytest.mark.parametrize("allowed", [True, False], ids=["a speaker allowed", "a speaker not allowed"])

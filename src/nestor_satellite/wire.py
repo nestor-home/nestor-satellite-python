@@ -16,7 +16,6 @@ from datetime import UTC, datetime
 from typing import Any
 
 from nestor_satellite.protocol import (
-    Attention,
     Behavior,
     Expression,
     Manifest,
@@ -282,9 +281,8 @@ class AcknowledgeIntent:
 
 @dataclass(frozen=True, slots=True)
 class AttentionIntent:
-    """How far the device turns to the person, awake: the core sends `conversation` as it answers a second turn."""
-
-    attention: Attention
+    """Give the person full attention: the conversation goes on (sent at most once per wake, as the answer to a second
+    turn begins). Asleep, it changes nothing."""
 
 
 type MediaIntent = MediaOpenIntent | MediaCloseIntent | SnapshotIntent
@@ -375,7 +373,7 @@ def parse(data: Any) -> Received:
             case "intent.acknowledge":
                 message = AcknowledgeIntent(Meaning(payload["meaning"]))
             case "intent.attention":
-                message = AttentionIntent(Attention(payload["attention"]))
+                message = AttentionIntent()
             case _:
                 message = None
     except (KeyError, TypeError, ValueError) as error:

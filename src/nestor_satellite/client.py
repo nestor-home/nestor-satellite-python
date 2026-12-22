@@ -74,7 +74,6 @@ from nestor_satellite.protocol import (
     TOOLS,
     UPDATE,
     VIDEO_CAPTURE,
-    Attention,
     Capability,
     Manifest,
     Meaning,
@@ -245,7 +244,6 @@ class Satellite:
         )
         self.body = body or Body()
         self._engagement = Engagement(self._engaged)
-        self._attention = Attention.GLANCE  # as the body was last told it, awake to the conversation
         self._tools = offered
         self._text_display = text_display
         self._gate = (
@@ -384,19 +382,14 @@ class Satellite:
         return self._microphone().cancel()
 
     def _voice(self, state: Waking) -> None:
-        """Every wake starts at a glance, told to the body before the voice engages it."""
         if state is Waking.AWAKE:
-            self._attention = Attention.GLANCE
-            self.body.attention(Attention.GLANCE)
             self._engagement.begin(Use.VOICE)
         else:
             self._engagement.end(Use.VOICE)
 
-    def _attend(self, attention: Attention) -> None:
-        """`intent.attention`: told to the body when it changes while awake; asleep, it no longer applies."""
-        if Use.VOICE in self._engagement.uses and attention is not self._attention:
-            self._attention = attention
-            self.body.attention(attention)
+    def _attend(self) -> None:
+        """`intent.attention`: the conversation goes on, while the voice is awake to it."""
+        self._engagement.begin(Use.CONVERSATION)
 
     def _engaged(self, uses: frozenset[Use]) -> None:
         """What occupies the device changed: the body shows it, and at rest the voice may take the latest servers."""
