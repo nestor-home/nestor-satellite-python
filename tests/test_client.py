@@ -7,7 +7,6 @@ import contextlib
 import logging
 import sys
 import wave
-from array import array
 from collections.abc import AsyncGenerator
 from importlib.resources import files
 from pathlib import Path
@@ -74,6 +73,11 @@ class Screen(Display):
 class Quiet(VoiceActivity):
     def speech(self, pcm: bytes, sample_rate: int) -> bool:
         return False
+
+
+class Deaf(WakeWord):
+    def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
+        return None
 
 
 def satellite(tmp_path: Path, *capabilities: str, core: str | None = "http://127.0.0.1:9", **options: Any) -> Satellite:
@@ -576,25 +580,6 @@ async def test_the_core_turns_a_wake_into_a_conversation_that_ends_with_it(tmp_p
     assert body.sets == once * 2, "a conversation once, only awake, ended with the voice in one change"
 
 
-@pytest.mark.parametrize("allowed", [True, False], ids=["a speaker allowed", "a speaker not allowed"])
-async def test_a_sound_of_the_devices_own_plays_brought_to_the_speakers_rate(tmp_path: Path, allowed: bool) -> None:
-    sink = RecordingSink(16_000)
-    async with Core().serving() as core:
-        uri = await core.enrollment([AUDIO_PLAYBACK] if allowed else [EXPRESSION])
-        device = linked(core, tmp_path, uri, EXPRESSION, sink=sink, display=Screen())
-        sound = array("h", [8000] * 1600).tobytes()  # 0.2 s at 8 kHz
-        device.cue(sound, 8000)  # before the welcome: nothing says the household allows it
-        async with running(device):
-            await core.next_link()
-            async with asyncio.timeout(5):
-                while device.welcome is None:
-                    await asyncio.sleep(0.01)
-            device.cue(sound, 8000)
-            await asyncio.sleep(0.5)
-    played = array("h", bytes(sink.played))
-    assert abs(sum(abs(s - 8000) < 800 for s in played) - 3200) < 100 if allowed else not any(played)
-
-
 async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -684,6 +669,8 @@ def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(
         satellite(tmp_path).wake()
     with pytest.raises(ValueError, match="give the microphone"):
         satellite(tmp_path, vad=Quiet())
+    with pytest.raises(ValueError, match="needs a voice activity detector"):
+        satellite(tmp_path, source=Hum(), wake=WakeEngines(lambda _spec: Deaf()))
 
 
 async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tmp_path: Path) -> None:

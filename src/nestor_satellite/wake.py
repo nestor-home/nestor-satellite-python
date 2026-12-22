@@ -186,7 +186,7 @@ class WakeGate(AudioSource):
         self._unreachable = unreachable
         self._resample = resample  # without it, the detectors hear the microphone's own rate
         self._state = Waking.ASLEEP
-        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have ended (W1)
+        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have begun (W1, W3)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read

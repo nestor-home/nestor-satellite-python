@@ -163,9 +163,9 @@ class Satellite:
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
         `nestor_satellite.detectors`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word,
-        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `vad` also
-        reports when people speak while it sleeps (`audio.speech_activity`) and lets the stream catch up after the
-        word: without it, what was heard since the word stays as latency.
+        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `wake` needs
+        `vad`: a word counts only right after speech, and the stream catches up after the word by skipping silence.
+        `vad` also reports when people speak while it sleeps (`audio.speech_activity`).
         `wake()` and `cancel()` are called on the event loop: from a button's thread, through
         `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).
@@ -193,6 +193,11 @@ class Satellite:
             )
         if source is None and (wake is not None or vad is not None):
             raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
+        if wake is not None and vad is None:
+            raise ValueError(
+                "a wake word needs a voice activity detector (vad): it is heard only after speech, and "
+                "the speech after it catches up with real time by skipping silence"
+            )
         if wake_word is not None and wake is None:
             raise ValueError("a wake word is heard by engines: give them (wake)")
         env = os.environ if environ is None else environ
@@ -397,21 +402,14 @@ class Satellite:
         if not uses:
             self._renew()
 
-    def cue(self, pcm: bytes, rate: int) -> None:
-        """Play a short sound of the device's own (`pcm`, 16-bit mono at `rate`), as the acknowledgements' sounds play:
-        between two frames of the core's voice, cutting the cue before it, at the device's volume, only on a speaker
-        the household allowed (nothing before the core's welcome), never over what the recorded voice says or a call.
-        Call it from the satellite's event loop (a `Body` method); returns at once."""
-        if self._sink is None or self.welcome is None or not self._allows(AUDIO_PLAYBACK):
-            return  # before the welcome, nothing says the household allowed it
+    def _cue(self, meaning: Meaning) -> None:
+        """`intent.acknowledge`'s sound for `meaning`, one of `cues`, on a speaker the household allowed: between two
+        frames of the core's voice, cutting the cue before it; never over what the recorded voice says or a call."""
+        if self._sink is None or meaning not in self._cues or not self._allows(AUDIO_PLAYBACK):
+            return
         if (self._recorded is not None and self._recorded.speaking) or Use.CALL in self._engagement.uses:
             return
-        self._sink.cue(_resampled(pcm, rate, self._sink.sample_rate))
-
-    def _cue(self, meaning: Meaning) -> None:
-        """`intent.acknowledge`'s sound for `meaning`, one of `cues`."""
-        if self._sink is not None and meaning in self._cues:
-            self.cue(_sound(meaning, self._sink.sample_rate), self._sink.sample_rate)
+        self._sink.cue(_sound(meaning, self._sink.sample_rate))
 
     def _microphone(self) -> WakeGate:
         if self._gate is None:
@@ -722,12 +720,6 @@ def _sound(name: str, rate: int) -> bytes:
     from nestor_satellite.speech import sound  # the voice extra is there: a speaker needs it
 
     return sound(name, rate)
-
-
-def _resampled(pcm: bytes, sample_rate: int, rate: int) -> bytes:
-    from nestor_satellite.resampling import resample  # the voice extra is there: a speaker needs it
-
-    return resample(pcm, sample_rate, rate)
 
 
 def _feed(camera: Camera) -> "CameraFeed":

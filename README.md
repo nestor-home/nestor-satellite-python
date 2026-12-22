@@ -111,8 +111,9 @@ its format) that returns a `WakeWord`. With the extra installed, the command lis
 `--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
 `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
 line wakes it, another cuts it off. Woken by its word, the device sends the word whole, then the rest: Nestor takes
-the word off what it hears. With a `vad`, a word counts only if speech was heard in the second before it: a
-noise, music or silence that a detector mistakes for the word does not wake the device. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
+the word off what it hears. The word needs a `vad`: it counts only if speech was heard in the second before it (a
+noise, music or silence that a detector mistakes for the word does not wake the device), and the stream catches up
+after the word by skipping silence. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
 whose 1.2 MB model ships in the SDK's wheel: a wheel cannot keep a file for an extra only. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
@@ -157,8 +158,8 @@ reads no IPv6 address: it leaves such an address aside.
 
 What occupies the device reaches the body as one set, each time it changes: `Body.engaged(uses)`, with `Use.VOICE`
 while awake, `Use.CALL` and `Use.LIVE` during a call or while a person watches, `Use.SNAPSHOT` while a picture is
-taken and `Use.TOOL` while one of its tools runs. A robot raises its head while the set is not empty and lowers it once
-it is. A wake alone is a light, quick sign (the device woke for one request); when Nestor answers a second turn in the
+taken and `Use.TOOL` while one of its tools runs. A robot raises its head while anything more than the voice alone
+occupies it, and rests once nothing does. A wake alone is a light, quick sign (the device woke for one request); when Nestor answers a second turn in the
 same wake, `Use.CONVERSATION` joins `Use.VOICE` for full attention (head up, following the person), and both end
 together. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
 `Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
@@ -166,9 +167,7 @@ action was done, a light turned on, and nothing will be said) or `Meaning.FAILED
 will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising
 chime, two low notes going down; between two frames of Nestor's voice, a new one cutting the one before, never over a
 call or what the device says by itself. `cues` picks the meanings heard on the speaker (`--no-heard-cue` on the command
-line leaves out `HEARD`, for a device that stays silent while Nestor works); the body is told every one.
-`satellite.cue(pcm, rate)` plays a short sound of the device's own (16-bit mono, brought to the speaker's rate) by the
-same rules, at the device's volume. The SDK
+line leaves out `HEARD`, for a device that stays silent while Nestor works); the body is told every one. The SDK
 declares `device.acknowledge` itself when the device can show it (a speaker, or `expression.emotion` declared), and
 Nestor sends acknowledgements only to a device allowed it.
 

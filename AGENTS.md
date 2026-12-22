@@ -108,7 +108,7 @@ tests/            behaviour tests, including the server's black-box conformance 
    `intent.attention`, media sessions, still pictures, tool calls) begins and ends its `Use` on the one `Engagement`,
    which holds `CONVERSATION` only with `VOICE` and ends both together. The names of `Use`, `Body.acknowledge(meaning)`,
    `Meaning`, `cues`, the tools API and their limits (20 tools, 9 s, 8000 characters of output, 500 of error), and that
-   rule of `Engagement`, are the same in the TypeScript and Rust SDKs. `Satellite.cue` is this SDK's own.
+   rule of `Engagement`, are the same in the TypeScript and Rust SDKs.
 14. **A tool call is answered once**, whatever happens, its result or why it failed: a schema checked against the
    meta-schema when the tool is declared, arguments checked against it (a schema that cannot be checked is an error,
    not a crash), the handler timed out before the core gives up (10 s) and counted as `Use.TOOL` until it has really

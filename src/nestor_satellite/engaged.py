@@ -1,6 +1,6 @@
-"""What occupies the device, for its body to show it: a robot raises its head while anything does, and lowers it once
-nothing does. The SDK keeps the set itself, from the microphone's waking, the media sessions and the tool calls; the
-body hears the whole set each time it changes (`Body.engaged`)."""
+"""What occupies the device, for its body to show it: the voice alone is a light, quick sign; a robot raises its head
+while anything more does, and rests once nothing does. The SDK keeps the set itself, from the microphone's waking,
+the media sessions and the tool calls; the body hears the whole set each time it changes (`Body.engaged`)."""
 
 from collections import Counter
 from collections.abc import Callable, Generator

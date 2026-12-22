@@ -22,7 +22,7 @@ from typing import Any
 
 from nestor_satellite.audio import AudioSink, paced
 from nestor_satellite.i18n import DEFAULT, Messages
-from nestor_satellite.resampling import resample
+from nestor_satellite.resampling import Resampler
 
 MESSAGE = "device-code-spoken"
 SENTENCES = ("core-unreachable-spoken",)  # said whole, each from one clip
@@ -142,4 +142,5 @@ def _clip(path: str, rate: int) -> bytes:
     """A clip of the index as 16-bit mono PCM at `rate`."""
     with files("nestor_satellite").joinpath("voice", path).open("rb") as file, wave.open(file) as clip:
         source_rate, pcm = clip.getframerate(), clip.readframes(clip.getnframes())
-    return resample(pcm, source_rate, rate)
+    resampler = Resampler(rate)
+    return resampler(pcm, source_rate) + resampler.flush()
