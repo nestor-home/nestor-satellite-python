@@ -39,12 +39,13 @@ class Led(Body):
         print("blink!")  # a person is telling devices apart
 
     def engaged(self, uses):
-        print("busy:", sorted(uses))  # voice, call, live, snapshot, tool: raise the head while not empty
+        # voice: a glance; conversation, call, live, snapshot, tool: head up. At rest once empty.
+        print("busy:", sorted(uses))
 
     def acknowledge(self, meaning):
         # heard: at work on it; done: a quick action, nothing will be said; failed: no answer will come.
-        # The SDK also plays a short sound for it on the speaker.
-        print({Meaning.HEARD: "tilt", Meaning.DONE: "nod", Meaning.FAILED: "shake"}[meaning])
+        # The SDK plays a short sound for it on the speaker; without one, a light shows it.
+        print("acknowledged:", meaning)
 
 
 satellite = Satellite(
@@ -99,7 +100,7 @@ satellite = Satellite(
     source=Microphone(),
     wake=WakeEngines(Keywords(), ENGINES),  # Keywords(folder): another sherpa-onnx model
     wake_word=WakeSpec("Richie", variants=("Ritchie",)),  # until Nestor gives its word
-    vad=SileroVad(),  # audio.speech_activity: says when people speak while it sleeps, sending no sound
+    vad=SileroVad(),  # audio.speech_activity, and the word counts only right after speech
     body=MyBody(),  # MyBody.engaged(uses): Use.VOICE while awake, to show it
 )
 button.on_press = lambda: loop.call_soon_threadsafe(satellite.wake)  # from its thread; satellite.cancel cuts it off
@@ -109,7 +110,10 @@ An engine is a function of a `WakeSpec` (word, variants, sensitivity and, for a 
 its format) that returns a `WakeWord`. With the extra installed, the command listens for the household's word;
 `--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
 `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
-line wakes it, another cuts it off. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
+line wakes it, another cuts it off. Woken by its word, the device sends the word whole, then the rest: Nestor takes
+the word off what it hears. The word needs a `vad`: it counts only if speech was heard in the second before it (a
+noise, music or silence that a detector mistakes for the word does not wake the device), and the stream catches up
+after the word by skipping silence. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
 whose 1.2 MB model ships in the SDK's wheel: a wheel cannot keep a file for an extra only. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.
 
@@ -154,8 +158,10 @@ reads no IPv6 address: it leaves such an address aside.
 
 What occupies the device reaches the body as one set, each time it changes: `Body.engaged(uses)`, with `Use.VOICE`
 while awake, `Use.CALL` and `Use.LIVE` during a call or while a person watches, `Use.SNAPSHOT` while a picture is
-taken and `Use.TOOL` while one of its tools runs. A robot raises its head while the set is not empty and lowers it once
-it is. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
+taken and `Use.TOOL` while one of its tools runs. A robot raises its head while anything more than the voice alone
+occupies it, and rests once nothing does. A wake alone is a light, quick sign (the device woke for one request); when Nestor answers a second turn in the
+same wake, `Use.CONVERSATION` joins `Use.VOICE` for full attention (head up, following the person), and both end
+together. Nestor also tells the device, without a word, what became of a turn: `Body.acknowledge(meaning)` is called with
 `Meaning.HEARD` (the turn was heard and Nestor is at work on it; again when the answer is slow), `Meaning.DONE` (a quick
 action was done, a light turned on, and nothing will be said) or `Meaning.FAILED` (Nestor could not answer: no words
 will come). A speaker the household allowed plays a short sound for each (CC0, in `voice/`): a soft note, a rising

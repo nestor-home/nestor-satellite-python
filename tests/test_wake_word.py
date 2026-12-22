@@ -10,7 +10,16 @@ from typing import Any
 
 import pytest
 
-from nestor_satellite import AUDIO_PLAYBACK, Detection, RecordingSink, Satellite, WakeEngines, WakeSpec, WakeWord
+from nestor_satellite import (
+    AUDIO_PLAYBACK,
+    Detection,
+    RecordingSink,
+    Satellite,
+    VoiceActivity,
+    WakeEngines,
+    WakeSpec,
+    WakeWord,
+)
 
 from .core import Core, Link
 from .room import Hum
@@ -59,9 +68,16 @@ class Engines:
         return [(engine, spec.word) for engine, spec in self.built]
 
 
+class Speaking(VoiceActivity):
+    """People speak in the room: the word is heard right after speech."""
+
+    def speech(self, pcm: bytes, sample_rate: int) -> bool:
+        return True
+
+
 def device(core: Core, tmp_path: Path, uri: str, engines: Engines | None, **options: Any) -> Satellite:
-    return linked(core, tmp_path, uri, source=Hum(), sink=RecordingSink(),
-                  wake=engines.registry if engines else None, cache=tmp_path / "cache", **options)  # fmt: skip
+    return linked(core, tmp_path, uri, source=Hum(), sink=RecordingSink(), wake=engines.registry if engines else None,
+                  vad=Speaking() if engines else None, cache=tmp_path / "cache", **options)  # fmt: skip
 
 
 def setting(word: str, model: bytes | None = None, *, digest: str | None = None, model_format: str = FORMAT,

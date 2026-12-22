@@ -75,6 +75,11 @@ class Quiet(VoiceActivity):
         return False
 
 
+class Deaf(WakeWord):
+    def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
+        return None
+
+
 def satellite(tmp_path: Path, *capabilities: str, core: str | None = "http://127.0.0.1:9", **options: Any) -> Satellite:
     options.setdefault("environ", {})
     return Satellite(core, Manifest.of(DEVICE, *capabilities), tokens=TokenStore(tmp_path / "t.json"), **options)
@@ -552,6 +557,29 @@ async def test_the_microphone_reaches_the_core_only_between_a_wake_and_the_cores
     assert body.sets == [awake, asleep, awake, asleep, awake, asleep], "the link lost: asleep (W4)"
 
 
+async def test_the_core_turns_a_wake_into_a_conversation_that_ends_with_it(tmp_path: Path) -> None:
+    body = Engaged()
+    async with Core(voice=True).serving() as core:
+        device = linked(core, tmp_path, await core.enrollment(), source=Hum(), sink=RecordingSink(),
+                        display=Screen(), body=body)  # fmt: skip
+        async with running(device):
+            link = await core.next_link()
+            assert core.voice is not None
+            await (await core.voice.next()).frames("audio", 1)  # the audio connection reads the microphone
+            for wake in range(2):
+                assert device.wake()
+                await link.next_of("observation.wake")
+                for again in range(2):
+                    await link.send_raw("intent.attention", {}, f"talk-{wake}-{again}")
+                    await link.next_of("ack")
+                await link.send(server.SleepIntent(reason=SleepReason.ENDED), id=f"sleep-{wake}")
+                await link.next_of("ack")
+            await link.send_raw("intent.attention", {}, "asleep")
+            assert (await link.next_of("ack"))["payload"] == {"of": "asleep"}
+    once = [{Use.VOICE}, {Use.VOICE, Use.CONVERSATION}, set()]
+    assert body.sets == once * 2, "a conversation once, only awake, ended with the voice in one change"
+
+
 async def test_woken_where_nestor_does_not_take_its_microphone_it_does_not_claim_nestor_is_unreachable(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -641,6 +669,8 @@ def test_waking_needs_a_microphone_and_what_listens_on_the_device_listens_to_it(
         satellite(tmp_path).wake()
     with pytest.raises(ValueError, match="give the microphone"):
         satellite(tmp_path, vad=Quiet())
+    with pytest.raises(ValueError, match="needs a voice activity detector"):
+        satellite(tmp_path, source=Hum(), wake=WakeEngines(lambda _spec: Deaf()))
 
 
 async def test_both_detectors_hear_the_microphone_at_16_khz_whatever_its_rate(tmp_path: Path) -> None:

@@ -1,8 +1,8 @@
 """What the satellite does with each message from the core: hand intents to the body (the assistant's
 words to the text display, an update to the updates, media sessions and pictures to the sessions, listening and
 sleeping to the microphone's gate, the household's wake word to its keeper, the ICE servers to the next WebRTC
-connections, tool calls to the tools, an acknowledgement to the body and the speaker's cue) and acknowledge them, hand
-the welcome back to the link."""
+connections, tool calls to the tools, an acknowledgement to the body and the speaker's cue, attention to the voice)
+and acknowledge them, hand the welcome back to the link."""
 
 import json
 import logging
@@ -33,6 +33,7 @@ class Dispatcher:
         ice: Callable[[tuple[wire.IceServer, ...]], None] | None = None,
         tool: Callable[[wire.ToolCallIntent], None] | None = None,
         cue: Callable[[Meaning], None] | None = None,
+        attention: Callable[[], None] | None = None,
     ) -> None:
         self.body = body
         self._reply = reply
@@ -44,6 +45,7 @@ class Dispatcher:
         self._ice = ice
         self._tool = tool
         self._cue = cue
+        self._attention = attention
 
     def handle(self, raw: str | bytes) -> wire.Welcome | None:
         """Carry out one message; the welcome is returned, everything else is handled here."""
@@ -89,6 +91,9 @@ class Dispatcher:
                 self.body.acknowledge(meaning)
                 if self._cue is not None:
                     self._cue(meaning)
+            case wire.AttentionIntent():
+                if self._attention is not None:
+                    self._attention()
             case _:  # the last intent: a beat
                 self.body.beat()
         self._reply(wire.ack(received.id))

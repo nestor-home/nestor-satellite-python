@@ -3,10 +3,13 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 
 - W1. Asleep, only silence goes out. The microphone still feeds the device's own detection (its `WakeWord`, its
   `VoiceActivity`); what it heard lives in a short ring in memory, never sent nor written.
-- W2. It wakes on its word (`by: word`) or on `wake()` (a button, a touch, its program); with neither, never.
-- W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: first what it heard
-  since the end of the word (the detection's delay), skipping its silent frames until the stream is back to real time
-  (to the voice activity's own delay: `ONSET`).
+- W2. It wakes on its word (`by: word`) or on `wake()` (a button, a touch, its program); with neither, never. With a
+  `VoiceActivity`, its word counts only if speech was heard in the second before it (`WORD_AFTER_SPEECH_S`): a word is
+  spoken, and a detector scoring high on a noise, music or silence does not wake it.
+- W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: woken by its word,
+  first the word whole (what it heard for the word's `span_s`: where a word ends cannot be told from when it is
+  detected, so the word is sent and the core takes it off the start of what it hears), skipping its silent frames until
+  the stream is back to real time (to the voice activity's own delay: `ONSET`).
 - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the audio.
   Its word said again while awake changes nothing.
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
@@ -50,6 +53,7 @@ BACKLOG_S = 5.0  # awake, what waits for the audio connection at most (the oldes
 SPEECH_ON_S = 0.2  # W6: speech this long before saying people speak
 SPEECH_OFF_S = 1.0  # and silence this long before saying they stopped
 ONSET = 5  # frames a voice activity may take to tell speech began (Silero: 2): never skipped before speech
+WORD_AFTER_SPEECH_S = 1.0  # W2: a detection counts only within this long after speech (longer than any word's delay)
 VOICED_PEAK = 256  # a frame of the core's voice louder than this (of 32767) is its voice, not silence
 
 
@@ -69,7 +73,7 @@ class Detection:
 class WakeWord(ABC):
     """Listens for a word in the microphone's frames, on the device."""
 
-    delay_s: float = 0.0  # how long after the end of its word it may detect it: that much audio is sent first (W3)
+    span_s: float = 0.0  # how far before its detection its word may begin: that much audio is sent first (W3)
 
     @abstractmethod
     def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
@@ -182,7 +186,7 @@ class WakeGate(AudioSource):
         self._unreachable = unreachable
         self._resample = resample  # without it, the detectors hear the microphone's own rate
         self._state = Waking.ASLEEP
-        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have ended (W1)
+        self._ring: deque[_Heard] = deque(maxlen=0)  # what was heard since a word may have begun (W1, W3)
         self._pending: deque[_Heard] = deque(maxlen=round(BACKLOG_S / FRAME_S))  # awake, not yet read
         self._arrived = asyncio.Event()
         self._hearing = False  # the microphone is open and read
@@ -190,6 +194,7 @@ class WakeGate(AudioSource):
         self._taps: set[_Tap] = set()  # calls, which hear the microphone whole (`tap`)
         self._played_at: float | None = None
         self._speaking, self._streak = False, 0  # W6: what was said of the room, and for how long it differs
+        self._since_speech = math.inf  # asleep, frames since the voice activity last heard speech (W2)
         self.listen_for(word)
 
     @property
@@ -233,7 +238,7 @@ class WakeGate(AudioSource):
     def listen_for(self, word: WakeWord | None) -> None:
         """Listen for this word from now on (W7), or for none; nothing heard before carries over."""
         self._word = word
-        self._ring = deque(maxlen=math.ceil(word.delay_s / FRAME_S) if word is not None else 0)
+        self._ring = deque(maxlen=math.ceil(word.span_s / FRAME_S) if word is not None else 0)
         self._forget()
 
     def linked(self) -> None:
@@ -314,8 +319,13 @@ class WakeGate(AudioSource):
         _keep(self._ring, heard)
         if speech is not None:
             self._activity(speech)
-        if self._word is not None and (found := self._word.hear(detected, rate)) is not None:
-            self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
+            self._since_speech = 0 if speech else self._since_speech + 1
+        if self._word is None or (found := self._word.hear(detected, rate)) is None:
+            return
+        if speech is not None and self._since_speech * FRAME_S > WORD_AFTER_SPEECH_S:
+            logger.debug("%s heard without speech before it (score %s): not a wake", found.word, found.score)
+            return
+        self._wake(wire.wake(WakeBy.WORD, found.word, found.score), list(self._ring))
 
     def _wake(self, message: dict[str, Any], backlog: list[_Heard]) -> bool:
         """Asleep, a trigger (W2)."""
@@ -380,6 +390,7 @@ class WakeGate(AudioSource):
         """Nothing heard before carries over to what comes next: the ring, the backlog, the detectors' state."""
         self._ring.clear()
         self._pending.clear()
+        self._since_speech = math.inf
         for detector in (self._word, self._vad):
             if detector is not None:
                 detector.reset()

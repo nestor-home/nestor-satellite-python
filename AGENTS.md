@@ -34,7 +34,7 @@ src/nestor_satellite/
 ├── dispatch.py   Dispatcher: each message from the core to the body or the text display, acknowledged
 ├── body.py       Body: what a driver overrides to carry out intents (identify and acknowledge included) and to show
 │                 what occupies the device (engaged)
-├── engaged.py    Use, Engagement: what occupies the device (voice, call, live, snapshot, tool), counted by the SDK
+├── engaged.py    Use, Engagement: what occupies the device (voice, conversation, call, live, snapshot, tool), counted by the SDK
 ├── tools.py      Tools, Tool, ToolCalls: the device's own tools (device.tools), each call checked against its schema,
 │                 timed out and answered once
 ├── volume.py     Volume: the device's volume, a gain on all it plays, the built-in `volume` tool, kept with the token
@@ -96,16 +96,20 @@ tests/            behaviour tests, including the server's black-box conformance 
    `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
    link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
 12. **Waking keeps W1 to W7 in the SDK** (`wake.py`, `wake_word.py`): asleep, only silence goes out; awake from the
-   word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right
+   word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; woken by the word, the word
+   goes whole first (`detectors.span`: the engine's delay plus 0.13 s a letter of the longest spelling, the same
+   in the three SDKs) and the core takes it off the text; `intent.listen` only right
    after the core's voice; the word is the household's, and a model is used only once its SHA-256 matches. There is no
-   continuous microphone, and a driver cannot bypass the gate. Engines of the `wake` extra have permissive licences
+   continuous microphone, and a driver cannot bypass the gate. With a voice activity, a word counts only within
+   `WORD_AFTER_SPEECH_S` (1 s) after speech (this SDK's own rule). Engines of the `wake` extra have permissive licences
    only, their frontends and training data included. The sensitivity's mapping (`detectors.tuning`) is the same in
    the Rust and TypeScript SDKs: change it in all three.
 13. **The body hears what occupies the device, never the raw states.** `Body.engaged(uses)` gets the whole set each
-   time it changes; every part of the SDK that occupies the device (the voice, media sessions, still pictures, tool
-   calls) begins and ends its `Use` on the one `Engagement`. The names of `Use`, `Body.acknowledge(meaning)`, `Meaning`,
-   `cues`, the tools API and their limits (20 tools, 9 s, 8000 characters of output, 500 of error) are the same in the
-   TypeScript and Rust SDKs.
+   time it changes; every part of the SDK that occupies the device (the voice, the conversation it turns into on
+   `intent.attention`, media sessions, still pictures, tool calls) begins and ends its `Use` on the one `Engagement`,
+   which holds `CONVERSATION` only with `VOICE` and ends both together. The names of `Use`, `Body.acknowledge(meaning)`,
+   `Meaning`, `cues`, the tools API and their limits (20 tools, 9 s, 8000 characters of output, 500 of error), and that
+   rule of `Engagement`, are the same in the TypeScript and Rust SDKs.
 14. **A tool call is answered once**, whatever happens, its result or why it failed: a schema checked against the
    meta-schema when the tool is declared, arguments checked against it (a schema that cannot be checked is an error,
    not a crash), the handler timed out before the core gives up (10 s) and counted as `Use.TOOL` until it has really

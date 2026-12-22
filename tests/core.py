@@ -28,6 +28,7 @@ from nestor.modules.satellites import PairingMethod as ServerMethod
 from nestor.modules.satellites import Satellite as Paired
 from nestor.modules.satellites import pairing_uri
 from nestor.modules.satellites import wire as server
+from nestor.modules.satellites.types import KNOWN
 from nestor.testing.journal import MemoryEventLog
 
 
@@ -211,9 +212,10 @@ class Core:
                 await self.voice.close()
 
     async def enrollment(self, capabilities: Iterable[str] | None = None) -> str:
-        """A pairing URI that pairs a device at once, allowed at most `capabilities`."""
-        allowed = None if capabilities is None else [Capability(c) for c in capabilities]
-        started = await self.service.start_addition(ServerMethod.PROVISIONING, capabilities=allowed)
+        """A pairing URI that pairs a device at once, allowed at most `capabilities` of those the core knows: the person
+        withholds the others."""
+        withheld = () if capabilities is None else KNOWN - {Capability(c) for c in capabilities}
+        started = await self.service.start_addition(ServerMethod.PROVISIONING, withheld=withheld)
         assert started.code is not None
         return pairing_uri(self.url, started.code)
 

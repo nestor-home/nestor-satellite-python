@@ -13,12 +13,15 @@ import pytest
 
 from nestor_satellite import AudioSource, Detection, ModelFile, WakeSpec, WakeWord, detectors
 from nestor_satellite.detectors import (
+    KEYWORDS_DELAY_S,
     LIVEKIT_FORMAT,
+    TRAINED_DELAY_S,
     Keywords,
     KeywordWakeWord,
     SileroVad,
     TrainedWakeWord,
     keywords_model,
+    span,
     spell,
     threshold,
     tuning,
@@ -61,10 +64,13 @@ def hey_jarvis() -> ModelFile:
     return ModelFile(LIVEKIT_FORMAT, path)
 
 
+def word_start(frames: list[bytes]) -> int:
+    return next(i for i, pcm in enumerate(frames) if loud(pcm))
+
+
 def word_end(frames: list[bytes]) -> int:
     """The first quiet frame after the first word: the breath between "Hey Jarvis" and "turn on the lights"."""
-    start = next(i for i, pcm in enumerate(frames) if loud(pcm))
-    return next(i for i in range(start, len(frames)) if not loud(frames[i]))
+    return next(i for i in range(word_start(frames), len(frames)) if not loud(frames[i]))
 
 
 def heard(word: WakeWord, frames: list[bytes], rate: int = 48_000) -> list[tuple[int, Detection]]:
@@ -77,7 +83,7 @@ def test_any_word_is_spotted_once_right_after_it_is_said(keywords: Path, rate: i
     frames = recorded("hey-jarvis-lights.wav", rate)
     [(at, found)] = heard(word, frames, rate)
     assert (found.word, found.score) == ("Hey Jarvis", 0.25)
-    assert word_end(frames) < at <= word_end(frames) + KeywordWakeWord.delay_s / 0.02, "within its delay"
+    assert word_start(frames) >= at - word.span_s / 0.02 and at > word_end(frames), "the word whole"
 
 
 def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
@@ -88,6 +94,19 @@ def test_a_variant_said_wakes_it_as_the_households_word(keywords: Path) -> None:
 def test_other_speech_or_another_word_does_not_wake_it(keywords: Path) -> None:
     assert not heard(KeywordWakeWord(WakeSpec("hey jarvis"), keywords), recorded("garden.wav"))
     assert not heard(KeywordWakeWord(WakeSpec("Nestor"), keywords), recorded("hey-jarvis-lights.wav"))
+
+
+@pytest.mark.parametrize(
+    ("spec", "keywords_s", "trained_s"),
+    [(WakeSpec("Richie"), "1.280", "1.130"), (WakeSpec("Hey Jarvis"), "1.670", "1.520"),
+     (WakeSpec("Richie", variants=("Ritchie", "Hey Richie")), "1.670", "1.520")],
+    ids=["a short word", "two words, letters only", "its longest spelling"],
+)  # fmt: skip
+def test_the_word_sent_whole_spans_its_longest_spelling_as_in_every_sdk(
+    spec: WakeSpec, keywords_s: str, trained_s: str
+) -> None:
+    """The engine's delay (0.5 s spotted, 0.35 s trained) plus 0.13 s a letter of the longest spelling."""
+    assert (f"{span(spec, KEYWORDS_DELAY_S):.3f}", f"{span(spec, TRAINED_DELAY_S):.3f}") == (keywords_s, trained_s)
 
 
 @pytest.mark.parametrize(
@@ -169,7 +188,7 @@ def loud(pcm: bytes) -> bool:
     return max(max(samples), -min(samples)) > 300
 
 
-async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
+async def test_said_in_one_breath_the_word_goes_whole_and_no_sound_after_it_is_lost() -> None:
     frames = recorded("hey-jarvis-lights.wav")
     clip, sent, woke = Clip(frames), [], []
     gate = WakeGate(clip, word=KeywordWakeWord(WakeSpec("Hey Jarvis"), keywords_model()), vad=SileroVad(),
@@ -185,10 +204,9 @@ async def test_said_in_one_breath_no_sound_after_the_word_is_lost() -> None:
     hearing.cancel()
     assert sent[-1:] == ["observation.wake"], "people spoke, then the word"
     detected, end = woke[0] - 1, max(i for i, pcm in enumerate(frames) if loud(pcm))
-    after_word = max(i for i in range(detected) if not loud(frames[i]))  # the breath between "Jarvis" and "turn"
-    assert any(loud(pcm) for pcm in frames[after_word:detected]), "the word was heard after the sentence went on"
-    lost = [i for i in range(after_word, end + 1) if loud(frames[i]) and frames[i] not in out]
-    assert lost == [], "every sound after the word"
+    assert any(loud(pcm) for pcm in frames[word_end(frames) : detected]), "the word was heard as the sentence went on"
+    lost = [i for i in range(word_start(frames), end + 1) if loud(frames[i]) and frames[i] not in out]
+    assert lost == [], "the word whole, and every sound after it"
     assert [frames.index(pcm) for pcm in out if loud(pcm)] == sorted({frames.index(pcm) for pcm in out if loud(pcm)})
 
 
@@ -200,7 +218,7 @@ def test_the_word_its_model_was_trained_for_is_heard_once_right_after_it_is_said
     frames = recorded("hey-jarvis-lights.wav", rate)
     [(at, found)] = heard(word, frames, rate)
     assert found.word == "Hey Jarvis" and found.score >= threshold(0.5)
-    assert word_end(frames) < at <= word_end(frames) + TrainedWakeWord.delay_s / 0.02, "within its delay"
+    assert word_start(frames) >= at - word.span_s / 0.02 and at > word_end(frames), "the word whole"
 
 
 def test_a_trained_model_is_not_woken_by_other_sounds(hey_jarvis: ModelFile) -> None:

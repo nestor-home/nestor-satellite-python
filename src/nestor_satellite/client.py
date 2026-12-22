@@ -163,9 +163,9 @@ class Satellite:
         device, or from `wake()` (a button, a touch), until the core puts it to sleep or `cancel()`.
         `wake`, `vad`: what listens on the device, with a `source` (`WakeEngines(Keywords())` and `SileroVad()` of
         `nestor_satellite.detectors`, `pip install nestor-satellite[wake]`). `wake` builds what listens for the word,
-        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `vad` also
-        reports when people speak while it sleeps (`audio.speech_activity`) and lets the stream catch up after the
-        word: without it, what was heard since the word stays as latency.
+        variants and sensitivity the core gives (W7); before it gives them, the device's own `wake_word`. `wake` needs
+        `vad`: a word counts only right after speech, and the stream catches up after the word by skipping silence.
+        `vad` also reports when people speak while it sleeps (`audio.speech_activity`).
         `wake()` and `cancel()` are called on the event loop: from a button's thread, through
         `loop.call_soon_threadsafe`.
         `display`, `voice`: where a device code is presented (`device_code.display`, `device_code.speech`).
@@ -193,6 +193,11 @@ class Satellite:
             )
         if source is None and (wake is not None or vad is not None):
             raise ValueError("a wake word or a voice activity detector listens to a source: give the microphone")
+        if wake is not None and vad is None:
+            raise ValueError(
+                "a wake word needs a voice activity detector (vad): it is heard only after speech, and "
+                "the speech after it catches up with real time by skipping silence"
+            )
         if wake_word is not None and wake is None:
             raise ValueError("a wake word is heard by engines: give them (wake)")
         env = os.environ if environ is None else environ
@@ -387,6 +392,10 @@ class Satellite:
         else:
             self._engagement.end(Use.VOICE)
 
+    def _attend(self) -> None:
+        """`intent.attention`: the conversation goes on, while the voice is awake to it."""
+        self._engagement.begin(Use.CONVERSATION)
+
     def _engaged(self, uses: frozenset[Use]) -> None:
         """What occupies the device changed: the body shows it, and at rest the voice may take the latest servers."""
         self.body.engaged(uses)
@@ -508,7 +517,8 @@ class Satellite:
         dispatcher = Dispatcher(self.body, outbox.put_nowait, text_display=self._text_display,
                                 update=updates.request if updates is not None else None, media=media,
                                 wake=self._gate.handle if self._gate is not None else None,
-                                wake_word=wake_word, ice=ice, tool=tool, cue=self._cue)  # fmt: skip
+                                wake_word=wake_word, ice=ice, tool=tool, cue=self._cue,
+                                attention=self._attend)  # fmt: skip
         tasks: list[asyncio.Task[Any]] = []
         refused = asyncio.Event()  # the core refused the token on the audio side
         voice = VoiceHold(None)
