@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.14.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.13.1...v0.14.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* a wake turns into a conversation, the word goes whole and counts only after speech ([#103](https://github.com/nestor-home/nestor-satellite-python/issues/103))
+
+### Features
+
+* a wake turns into a conversation, the word goes whole and counts only after speech ([#103](https://github.com/nestor-home/nestor-satellite-python/issues/103)) ([2b968bf](https://github.com/nestor-home/nestor-satellite-python/commit/2b968bf93baa94ef1d322887963e2deb832ef25a))
+
 ## [0.13.1](https://github.com/nestor-home/nestor-satellite-python/compare/v0.13.0...v0.13.1) (2026-12-21)
 
 
