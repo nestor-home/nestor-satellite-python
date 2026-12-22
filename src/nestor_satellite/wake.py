@@ -6,9 +6,10 @@ the core decides, whatever the driver does. `WakeGate` stands between the microp
 - W2. It wakes on its word (`by: word`) or on `wake()` (a button, a touch, its program); with neither, never. With a
   `VoiceActivity`, its word counts only if speech was heard in the second before it (`WORD_AFTER_SPEECH_S`): a word is
   spoken, and a detector scoring high on a noise, music or silence does not wake it.
-- W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: first what it heard
-  since the end of the word (the detection's delay), skipping its silent frames until the stream is back to real time
-  (to the voice activity's own delay: `ONSET`).
+- W3. On waking it sends `observation.wake` and its microphone at once, never waiting for the core: woken by its word,
+  first the word whole (what it heard for the detector's `span_s`: where a word ends cannot be told from when it is
+  detected, so the word is sent and the core takes it off the start of what it hears), skipping its silent frames until
+  the stream is back to real time (to the voice activity's own delay: `ONSET`).
 - W4. Awake until `intent.sleep`, `cancel()` (`observation.wake.cancelled`), or the loss of the link or of the audio.
   Its word said again while awake changes nothing.
 - W5. `intent.listen` wakes it only if it played the core's voice in the last 3 s: it confirms with
@@ -72,7 +73,7 @@ class Detection:
 class WakeWord(ABC):
     """Listens for a word in the microphone's frames, on the device."""
 
-    delay_s: float = 0.0  # how long after the end of its word it may detect it: that much audio is sent first (W3)
+    span_s: float = 0.0  # how far before its detection its word may begin: that much audio is sent first (W3)
 
     @abstractmethod
     def hear(self, pcm: bytes, sample_rate: int) -> Detection | None:
@@ -237,7 +238,7 @@ class WakeGate(AudioSource):
     def listen_for(self, word: WakeWord | None) -> None:
         """Listen for this word from now on (W7), or for none; nothing heard before carries over."""
         self._word = word
-        self._ring = deque(maxlen=math.ceil(word.delay_s / FRAME_S) if word is not None else 0)
+        self._ring = deque(maxlen=math.ceil(word.span_s / FRAME_S) if word is not None else 0)
         self._forget()
 
     def linked(self) -> None:

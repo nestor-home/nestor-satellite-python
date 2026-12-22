@@ -112,7 +112,8 @@ An engine is a function of a `WakeSpec` (word, variants, sensitivity and, for a 
 its format) that returns a `WakeWord`. With the extra installed, the command listens for the household's word;
 `--wake-word Richie`, `--wake-variants Ritchie,Richi` and `--wake-sensitivity 0.6` apply until Nestor gives its word,
 `--keywords-model folder` replaces the default keyword spotting model. `--enter-to-talk` wakes it by Enter: an empty
-line wakes it, another cuts it off. With a `vad`, a word counts only if speech was heard in the second before it: a
+line wakes it, another cuts it off. Woken by its word, the device sends the word whole, then the rest: Nestor takes
+the word off what it hears. With a `vad`, a word counts only if speech was heard in the second before it: a
 noise, music or silence that a detector mistakes for the word does not wake the device. The extra brings sherpa-onnx and livekit-wakeword for the word and ONNX Runtime for Silero VAD (MIT),
 whose 1.2 MB model ships in the SDK's wheel: a wheel cannot keep a file for an extra only. See
 [Waking](https://nestorhome.dev/docs/satellites/protocol/) in the protocol.

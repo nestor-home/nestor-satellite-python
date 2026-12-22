@@ -58,7 +58,7 @@ class Room(AudioSource):
 class Late(WakeWord):
     """Hears its word ten frames after it ended, as a real detector does, within the twelve frames it may take."""
 
-    delay_s = 0.24
+    span_s = 0.24
 
     def __init__(self) -> None:
         self.since: int | None = None

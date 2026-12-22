@@ -96,7 +96,8 @@ tests/            behaviour tests, including the server's black-box conformance 
    `intent.media.open` of the link and what `welcome` allowed, an end at `close`, `max_s` and when the
    link drops, `on_media` before anything is sent, no listening port. A driver cannot bypass them.
 12. **Waking keeps W1 to W7 in the SDK** (`wake.py`, `wake_word.py`): asleep, only silence goes out; awake from the
-   word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; `intent.listen` only right
+   word or `wake()` until `intent.sleep`, `cancel()` or the loss of the link or the audio; woken by the word, the word
+   goes whole first (each engine's `span_s`, measured) and the core takes it off the text; `intent.listen` only right
    after the core's voice; the word is the household's, and a model is used only once its SHA-256 matches. There is no
    continuous microphone, and a driver cannot bypass the gate. With a voice activity, a word counts only within
    `WORD_AFTER_SPEECH_S` (1 s) after speech, the same in the three SDKs. Engines of the `wake` extra have permissive licences

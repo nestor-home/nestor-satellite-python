@@ -133,8 +133,9 @@ class KeywordWakeWord(WakeWord):
     """A word and its variants spotted by sherpa-onnx. It tells no probability, only that every piece of a spelling
     cleared its threshold: that threshold is the score sent with the wake, a lower bound."""
 
-    # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio): spotted 0.42 s after the word ends.
-    delay_s = 0.5
+    # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio): spotted 1.24 s after the word begins
+    # (0.42 s after it ends). A longer word or phrase of the household still fits.
+    span_s = 1.5
 
     def __init__(self, spec: WakeSpec, folder: Path) -> None:
         """`folder`: a sherpa-onnx keyword spotting model (its encoder, decoder and joiner in ONNX, the int8 ones when
@@ -204,8 +205,9 @@ class TrainedWakeWord(WakeWord):
     score reaches `threshold(spec.sensitivity)`, that score sent with the wake. A `WakeEngines` engine as it is."""
 
     # Measured on the recording of "Hey Jarvis, turn on the lights." (tests/audio) with livekit-wakeword's hey_jarvis
-    # model: heard 0.12 s after the word ends, at the end of the model's 80 ms step.
-    delay_s = 0.3
+    # model: heard 0.94 s after the word begins. A model trained for a two-syllable word, on synthetic voices, said
+    # alone or in one breath with a request: from 0.16 s before its end to 0.33 s after, words of 0.51 to 0.63 s.
+    span_s = 1.2
 
     def __init__(self, spec: WakeSpec) -> None:
         if spec.model is None or spec.model.format != LIVEKIT_FORMAT:
