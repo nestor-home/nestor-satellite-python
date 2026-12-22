@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.15.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.14.0...v0.15.0) (2026-12-22)
+
+
+### ⚠ BREAKING CHANGES
+
+* no sound while the assistant works ([#106](https://github.com/nestor-home/nestor-satellite-python/issues/106))
+
+### Features
+
+* no sound while the assistant works ([#106](https://github.com/nestor-home/nestor-satellite-python/issues/106)) ([e16afc4](https://github.com/nestor-home/nestor-satellite-python/commit/e16afc41a4844e117968a18c0ca072d930dd1035))
+
 ## [0.14.0](https://github.com/nestor-home/nestor-satellite-python/compare/v0.13.1...v0.14.0) (2026-12-22)
 
 
